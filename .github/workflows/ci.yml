@@ -42,6 +42,8 @@ jobs:
         run: scripts/check-docs-index.sh
       - name: Agent files
         run: scripts/check-agent-files.sh
+      - name: Commit title checker tests
+        run: scripts/test-check-commit-title.sh
       - name: actionlint
         env:
           ACTIONLINT_VERSION: 1.7.12.25 # PyPI actionlint-py, which ships the official binary

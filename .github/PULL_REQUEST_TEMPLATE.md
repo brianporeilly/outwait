@@ -1,3 +1,6 @@
+<!-- Title: a Conventional Commit, e.g. `feat(cli): add --stall to wait`. It becomes the squash
+commit on main. Mark breaking changes with `!`. Check it with `just commit-title "..."`. -->
+
 ## What and why
 
 <!-- What this changes and the reason. Link the issue or ADR. -->

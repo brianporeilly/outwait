@@ -93,9 +93,12 @@ LICENSE-MIT, LICENSE-APACHE   dual license (ADR 0006)
 ## Git workflow (summary)
 
 - Branch from `main` as `<owner>/<topic>` (agents use whatever prefix their harness requires).
-- [Conventional Commits](docs/reference/conventions/git-and-prs.md): `feat(core): ...`,
-  `fix(cli): ...`, `docs: ...`, `ci: ...`. One logical change per commit.
-- Open a PR using the template; the `CI OK` check must pass; squash-merge.
+- Only squash merges, so **the PR title becomes the commit on `main`**. It must be a
+  [Conventional Commit](docs/reference/conventions/git-and-prs.md) with a known type and scope,
+  for example `feat(cli): add --stall to wait`; breaking changes need `!`. CI checks the title;
+  check it yourself with `just commit-title "..."`.
+- Open the PR using the template; `CI OK` and `Conventional PR title` must pass.
+- Versions follow SemVer, computed from those titles when releases start.
 - During bootstrap the maintainer may authorize direct pushes to `main`. Only do that when told to.
 
 ## Rust in one screen

@@ -14,3 +14,5 @@ All notable changes to this project are documented here. The format follows
   `--version` so far), an `outwait-mcp` stub and the `outwait-testbin` test fixture.
 - Renovate keeps crates, GitHub Actions, the Rust toolchain and CI tool versions up to date,
   replacing Dependabot.
+- PR titles are checked as Conventional Commits; an optional `commit-msg` hook checks commits
+  locally.

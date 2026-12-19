@@ -11,7 +11,7 @@ default:
 check: meta fmt-check lint test doc deny
 
 # Non-Rust checks: spelling, markdown, links, docs index, agent files, workflows
-meta: typos md links docs-index agent-files actions renovate
+meta: typos md links docs-index agent-files actions renovate commit-title-tests
 
 # Spell check
 typos:
@@ -42,6 +42,19 @@ actions:
 renovate_version := "45.44.0"
 renovate:
     npx --yes --package renovate@{{ renovate_version }} -- renovate-config-validator --strict .github/renovate.json5
+# Check a PR title or commit subject, e.g. just commit-title "feat(cli): add wait"
+[positional-arguments]
+commit-title TITLE:
+    scripts/check-commit-title.sh "$1"
+
+# Tests for the commit title checker
+commit-title-tests:
+    scripts/test-check-commit-title.sh
+
+# Install the optional commit-msg hook that checks commit subjects
+hooks:
+    git config core.hooksPath scripts/git-hooks
+    @echo "commit-msg hook installed (undo: git config --unset core.hooksPath)"
 
 # Format Rust code
 fmt:
