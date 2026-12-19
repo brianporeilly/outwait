@@ -12,3 +12,5 @@ All notable changes to this project are documented here. The format follows
 - Dual license: MIT OR Apache-2.0.
 - Cargo workspace with `outwait-core`, the `outwait` and `ow` binaries (only `--help` and
   `--version` so far), an `outwait-mcp` stub and the `outwait-testbin` test fixture.
+- Renovate keeps crates, GitHub Actions, the Rust toolchain and CI tool versions up to date,
+  replacing Dependabot.

@@ -56,8 +56,8 @@ crates/
 ## Repository wiring
 
 - [x] CI and the `justfile` run the Rust checks unconditionally.
-- [x] `.github/dependabot.yml` updates the `cargo` ecosystem (weekly, grouped minor and patch, 7-day
-      cooldown, `build(deps)` prefix).
+- [x] Renovate updates the `cargo` dependencies (`.github/renovate.json5`; Dependabot until
+      [ADR 0007](../../explanation/decisions/0007-renovate-for-dependency-updates.md)).
 - [x] Update `AGENTS.md` "Status" and "Repository layout".
 - [x] Add a `CHANGELOG.md` entry.
 - [x] `just check` passes locally and `CI OK` passes on the PR.

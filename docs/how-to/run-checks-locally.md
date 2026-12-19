@@ -14,7 +14,8 @@ Use this before every commit to run what CI runs.
    ```
 
    Then install `actionlint` (`brew install actionlint`, `go install
-   github.com/rhysd/actionlint/cmd/actionlint@latest`, or a release binary).
+   github.com/rhysd/actionlint/cmd/actionlint@latest`, or a release binary). `just renovate`
+   fetches the Renovate config validator with `npx`, so it needs Node.js.
 
 3. Run everything:
 

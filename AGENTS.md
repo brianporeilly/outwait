@@ -84,7 +84,7 @@ docs/                Diátaxis: tutorials/ how-to/ reference/ explanation/
   reference/conventions/       rules for code, tests, CI, git, docs
 justfile             single entry point for every check
 scripts/             small repo-maintenance scripts used by just and CI
-.github/             CI workflow, Dependabot, issue and PR templates
+.github/             CI workflow, Renovate config, issue and PR templates
 .config/nextest.toml test runner profiles
 rust-toolchain.toml  pinned toolchain; rustfmt.toml, clippy.toml, deny.toml: tool config
 LICENSE-MIT, LICENSE-APACHE   dual license (ADR 0006)

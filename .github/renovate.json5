@@ -1,0 +1,93 @@
+// Dependency updates: docs/reference/conventions/ci.md#dependency-updates
+// Decision: docs/explanation/decisions/0007-renovate-for-dependency-updates.md
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    // Keep every action pinned to a full commit SHA with a version comment.
+    'helpers:pinGitHubActionDigests',
+    ':semanticCommits',
+    'schedule:weekly',
+  ],
+  labels: ['dependencies'],
+  // Supply-chain cooldown: let new releases age a week before proposing them.
+  minimumReleaseAge: '7 days',
+  internalChecksFilter: 'strict',
+  // Security fixes skip the schedule and the cooldown.
+  vulnerabilityAlerts: {
+    labels: ['dependencies', 'security'],
+    schedule: ['at any time'],
+    minimumReleaseAge: null,
+  },
+  osvVulnerabilityAlerts: true,
+  // Weekly `cargo update` for transitive dependencies.
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ['before 4am on monday'],
+  },
+  packageRules: [
+    {
+      description: 'Rust crates: keep Cargo.toml minimums current; commit as build(deps)',
+      matchManagers: ['cargo'],
+      rangeStrategy: 'bump',
+      semanticCommitType: 'build',
+      semanticCommitScope: 'deps',
+    },
+    {
+      description: 'One PR for all non-major crate updates',
+      matchManagers: ['cargo'],
+      matchUpdateTypes: ['minor', 'patch'],
+      groupName: 'Rust crates (non-major)',
+    },
+    {
+      description: 'One PR for all GitHub Actions updates; commit as ci',
+      matchManagers: ['github-actions'],
+      groupName: 'GitHub Actions',
+      semanticCommitType: 'ci',
+      semanticCommitScope: null,
+    },
+    {
+      description: 'Lock file maintenance commits as build(deps)',
+      matchUpdateTypes: ['lockFileMaintenance'],
+      semanticCommitType: 'build',
+      semanticCommitScope: 'deps',
+    },
+    {
+      description: 'Rust toolchain bumps follow docs/how-to/update-the-toolchain.md',
+      matchManagers: ['rust-toolchain'],
+      semanticCommitType: 'build',
+      semanticCommitScope: 'toolchain',
+      labels: ['dependencies', 'toolchain'],
+      prBodyNotes: [
+        'Follow `docs/how-to/update-the-toolchain.md`: fix new compiler and clippy warnings in this PR, and raise `rust-version` only if the code needs it.',
+      ],
+    },
+    {
+      description: 'CI tool versions pinned in workflows commit as ci',
+      matchDepNames: ['actionlint-py', 'renovate'],
+      semanticCommitType: 'ci',
+      semanticCommitScope: null,
+    },
+  ],
+  customManagers: [
+    {
+      description: 'Renovate version pinned in the CI workflow and justfile (config validator)',
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/.+\\.ya?ml$/', '/(^|/)justfile$/'],
+      matchStrings: [
+        'RENOVATE_VERSION:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)',
+        'renovate_version\\s*:=\\s*"(?<currentValue>\\d+\\.\\d+\\.\\d+)"',
+      ],
+      depNameTemplate: 'renovate',
+      datasourceTemplate: 'npm',
+    },
+    {
+      description: 'actionlint version pinned in the CI workflow',
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/.+\\.ya?ml$/'],
+      matchStrings: ['ACTIONLINT_VERSION:\\s*(?<currentValue>[\\d.]+)'],
+      depNameTemplate: 'actionlint-py',
+      datasourceTemplate: 'pypi',
+    },
+  ],
+}

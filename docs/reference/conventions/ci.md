@@ -15,7 +15,7 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 
 | Job | Runs | `just` recipe |
 | --- | --- | --- |
-| `meta` | `typos`, `markdownlint-cli2`, `lychee --offline`, docs index, agent-file symlinks, `actionlint`, `zizmor` | `just meta` |
+| `meta` | `typos`, `markdownlint-cli2`, `lychee --offline`, docs index, agent-file symlinks, `actionlint`, `zizmor`, Renovate config | `just meta` |
 | `fmt` | `cargo fmt --all --check` | `just fmt-check` |
 | `clippy` | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` | `just lint` |
 | `test` (Linux, macOS) | `cargo nextest run --profile ci` and doctests | `just test` |
@@ -39,7 +39,7 @@ Recommended `main` ruleset (set by the maintainer in repository settings):
 ## Security rules for workflows
 
 - **Pin every third-party action to a full commit SHA** with the version in a comment:
-  `uses: owner/action@<40-hex-sha> # v1.2.3`. Dependabot keeps them current.
+  `uses: owner/action@<40-hex-sha> # v1.2.3`. Renovate keeps them current.
 - **Least privilege:** the workflow sets `permissions: {}`; each job grants only what it needs
   (normally `contents: read`).
 - `actions/checkout` always uses `persist-credentials: false`.
@@ -52,16 +52,34 @@ Recommended `main` ruleset (set by the maintainer in repository settings):
 - Jobs install the toolchain from `rust-toolchain.toml` with `rustup toolchain install`; no
   third-party toolchain action.
 - `Swatinem/rust-cache` caches the cargo registry and `target/`.
-- Extra cargo tools (`cargo-nextest`, `cargo-deny`) come from `taiki-e/install-action` as
-  prebuilt binaries. `actionlint` runs from the pinned `actionlint-py` PyPI package through `pipx`.
+- Extra cargo tools come from `taiki-e/install-action` as prebuilt binaries, always with an exact
+  version (`tool: cargo-nextest@0.9.154`) so CI doesn't change under us. `actionlint` runs from the pinned `actionlint-py` PyPI package through `pipx`.
 - Environment for all jobs: `CARGO_TERM_COLOR=always`, `CARGO_INCREMENTAL=0`, `RUST_BACKTRACE=1`.
   Don't set `RUSTFLAGS` globally (it invalidates caches); pass `-D warnings` to the command.
 
 ## Dependency updates
 
-`.github/dependabot.yml` updates GitHub Actions and cargo dependencies weekly (grouped, 7-day
-cooldown). The Rust toolchain is bumped manually:
-[update the toolchain](../../how-to/update-the-toolchain.md).
+[Renovate](https://docs.renovatebot.com/) proposes all dependency updates, configured in
+`.github/renovate.json5` ([ADR 0007](../../explanation/decisions/0007-renovate-for-dependency-updates.md)).
+
+| What | How it's updated | Commit type |
+| --- | --- | --- |
+| Rust crates, minor and patch | one grouped PR per week; `Cargo.toml` minimums are bumped too | `build(deps)` |
+| Rust crates, major | one PR per crate | `build(deps)` |
+| `Cargo.lock` (transitive crates) | weekly lock file maintenance (`cargo update`) | `build(deps)` |
+| GitHub Actions | one grouped PR per week; SHA pins with version comments | `ci` |
+| Rust toolchain (`rust-toolchain.toml`) | one PR per release; follow [update the toolchain](../../how-to/update-the-toolchain.md) | `build(toolchain)` |
+| Tool versions in CI: `install-action` tools (`cargo-nextest@…`, `cargo-deny@…`), `ACTIONLINT_VERSION`, `RENOVATE_VERSION` (also in the `justfile`) | one PR per release | `ci` |
+
+Rules:
+
+- Updates wait 7 days after release (`minimumReleaseAge`) before Renovate proposes them. Security
+  fixes skip the wait and the weekly schedule.
+- Renovate PRs pass the same checks as any PR; nothing merges automatically.
+- The Dependency Dashboard issue lists pending and rate-limited updates.
+- To pin a new version string in a workflow, put it in an `env:` variable and add a
+  `customManagers` entry so Renovate can find it.
+- `just renovate` validates the configuration; CI runs it in the `meta` job.
 
 ## Later
 
