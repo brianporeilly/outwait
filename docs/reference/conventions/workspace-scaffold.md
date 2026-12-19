@@ -1,7 +1,7 @@
 # Workspace scaffold checklist
 
-What the first Cargo scaffold PR must contain. It turns the conventions in this folder into
-files. Tick everything, or record in the PR why an item is deferred.
+What the Cargo workspace must contain. The first scaffold PR completed this list; it stays as the
+reference for the workspace's shape and for adding a crate (see "Each crate").
 
 ## Layout
 
@@ -19,25 +19,27 @@ crates/
 
 ## Root `Cargo.toml`
 
-- [ ] `[workspace]` with `members = ["crates/*"]` and `resolver = "3"`.
-- [ ] `[workspace.package]`: `version = "0.0.0"`, `edition = "2024"`, `rust-version` (pinned
-      toolchain minus two minor versions), `license = "MIT OR Apache-2.0"`, `repository`,
-      `homepage`, `description`.
-- [ ] `[workspace.lints]` exactly as in [Rust conventions](rust.md#lints).
-- [ ] `[workspace.dependencies]` with every dependency used.
-- [ ] `[profile.release]`: `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`.
-- [ ] `[profile.dev.package."*"]`: `opt-level = 1` if tests drive heavy processing.
+- [x] `[workspace]` with `members = ["crates/*"]` and `resolver = "3"`.
+- [x] `[workspace.package]`: `version = "0.0.0"`, `edition = "2024"`, `rust-version` (pinned
+      toolchain minus two minor versions), `license = "MIT OR Apache-2.0"`, `repository`. Each
+      crate sets its own `description`; cargo warns about an unused workspace `description` and a
+      `homepage` that repeats `repository`.
+- [x] `[workspace.lints]` exactly as in [Rust conventions](rust.md#lints).
+- [x] `[workspace.dependencies]` with every dependency used.
+- [x] `[profile.release]`: `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`.
+- [ ] `[profile.dev.package."*"]`: `opt-level = 1` if tests drive heavy processing (not needed
+      yet).
 
 ## Each crate
 
-- [ ] Inherits `version`, `edition`, `rust-version`, `license`, `repository` with
+- [x] Inherits `version`, `edition`, `rust-version`, `license`, `repository` with
       `.workspace = true`.
-- [ ] `[lints] workspace = true`, plus the per-crate additions for `outwait-core`.
-- [ ] `description`, `readme`, `keywords`, `categories` on publishable crates; `publish = false`
+- [x] `[lints] workspace = true`, plus the per-crate additions for `outwait-core`.
+- [x] `description`, `readme`, `keywords`, `categories` on publishable crates; `publish = false`
       on the others.
-- [ ] Crate-level doc comment (`//!`) saying what the crate is for.
+- [x] Crate-level doc comment (`//!`) saying what the crate is for.
 
-## Starting dependencies (justify each in the PR)
+## Expected dependencies (add each when first used, and justify it in the PR)
 
 - core: `thiserror`, `serde`, `serde_json`, `rustix` (with the features needed), `regex`,
   `tracing`, `notify` or a thin inotify/kqueue layer (decide by ADR).
@@ -47,21 +49,20 @@ crates/
 
 ## Tests from day one
 
-- [ ] `outwait-testbin` can print scripted lines to stdout and stderr and exit with a given code.
-- [ ] A smoke CLI test: `outwait --version` and `--help` snapshots.
-- [ ] A test that `ow` and `outwait` behave identically.
+- [x] `outwait-testbin` can print scripted lines to stdout and stderr and exit with a given code.
+- [x] A smoke CLI test: `outwait --version` and `--help` snapshots.
+- [x] A test that `ow` and `outwait` behave identically.
 
 ## Repository wiring
 
-- [ ] Remove the `changes` job and its `if:` conditions from `.github/workflows/ci.yml`.
-- [ ] Remove `rust_guard` from the `justfile` recipes.
-- [ ] Add the `cargo` ecosystem to `.github/dependabot.yml` (weekly, grouped minor and patch, 7-day
+- [x] CI and the `justfile` run the Rust checks unconditionally.
+- [x] `.github/dependabot.yml` updates the `cargo` ecosystem (weekly, grouped minor and patch, 7-day
       cooldown, `build(deps)` prefix).
-- [ ] Update `AGENTS.md` "Status" and "Repository layout".
-- [ ] Add a `CHANGELOG.md` entry.
-- [ ] `just check` passes locally and `CI OK` passes on the PR.
+- [x] Update `AGENTS.md` "Status" and "Repository layout".
+- [x] Add a `CHANGELOG.md` entry.
+- [x] `just check` passes locally and `CI OK` passes on the PR.
 
-## Decisions to record before or with the scaffold
+## Decisions to record before the code that needs them
 
 The license is settled: [ADR 0006](../../explanation/decisions/0006-dual-mit-apache-license.md).
 

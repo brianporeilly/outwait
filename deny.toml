@@ -11,6 +11,8 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.93
+# The allow-list is deliberately broader than today's dependencies.
+unused-allowed-license = "allow"
 allow = [
   "MIT",
   "Apache-2.0",
