@@ -11,7 +11,7 @@ default:
 check: meta fmt-check lint test doc deny
 
 # Non-Rust checks: spelling, markdown, links, docs index, agent files, workflows
-meta: typos md links docs-index agent-files actions
+meta: typos md links docs-index agent-files actions renovate
 
 # Spell check
 typos:
@@ -37,6 +37,11 @@ agent-files:
 actions:
     actionlint
     zizmor --offline .github/workflows
+
+# Validate the Renovate configuration (version kept in step with CI by Renovate)
+renovate_version := "45.44.0"
+renovate:
+    npx --yes --package renovate@{{ renovate_version }} -- renovate-config-validator --strict .github/renovate.json5
 
 # Format Rust code
 fmt:

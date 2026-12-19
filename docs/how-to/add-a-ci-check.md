@@ -8,7 +8,8 @@ Use this to add a lint, test step or tool to CI while keeping `just check` ident
    - in an existing job if it's quick and fits, or in a new job with
      `permissions: contents: read`;
    - pin any new action to a full commit SHA with a `# vX.Y.Z` comment;
-   - install cargo tools with `taiki-e/install-action`;
+   - install cargo tools with `taiki-e/install-action`, pinned to an exact version;
+   - pin any other tool version in an `env:` variable with a Renovate `customManagers` entry;
    - pass values to scripts through `env:`, never `${{ }}` inside `run:`.
 3. If you added a job, add it to `ci-ok`'s `needs` list. Branch protection doesn't change.
 4. Add tool configuration at the repository root (or `.config/`), not inside the workflow.

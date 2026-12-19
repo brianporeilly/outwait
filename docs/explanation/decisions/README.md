@@ -12,3 +12,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0004](0004-diataxis-documentation.md) | Documentation follows Diátaxis | Accepted |
 | [0005](0005-single-agent-instructions-file.md) | One agent instructions file | Accepted |
 | [0006](0006-dual-mit-apache-license.md) | Dual license under MIT or Apache-2.0 | Accepted |
+| [0007](0007-renovate-for-dependency-updates.md) | Renovate for dependency updates | Accepted |
