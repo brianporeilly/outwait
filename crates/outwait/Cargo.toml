@@ -1,0 +1,33 @@
+[package]
+name = "outwait"
+description = "Run long commands in the background; read, search, wait on and kill them from a terminal or an agent."
+readme = "../../README.md"
+keywords = ["process", "background", "logs", "agent", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+default-run = "outwait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "outwait"
+path = "src/main.rs"
+
+[[bin]]
+name = "ow"
+path = "src/bin/ow.rs"
+
+[dependencies]
+outwait-core = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+assert_cmd = { workspace = true }
+insta = { workspace = true }
+
+[lints]
+workspace = true

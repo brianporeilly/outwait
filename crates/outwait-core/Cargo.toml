@@ -1,0 +1,14 @@
+[package]
+name = "outwait-core"
+description = "Core library for outwait: job directories, output log, supervisor and readers."
+readme = "README.md"
+keywords = ["process", "background", "logs", "agent", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

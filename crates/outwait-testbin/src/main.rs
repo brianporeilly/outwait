@@ -1,0 +1,167 @@
+//! A scriptable process for outwait's tests, so they never depend on real tools.
+//!
+//! Each argument is one step, run in order:
+//!
+//! | Step | Effect |
+//! | --- | --- |
+//! | `out:TEXT` | write `TEXT` and a newline to stdout, then flush |
+//! | `err:TEXT` | write `TEXT` and a newline to stderr, then flush |
+//! | `sleep:MS` | sleep for `MS` milliseconds |
+//! | `exit:CODE` | exit immediately with `CODE` (0 to 255) |
+//!
+//! `TEXT` understands the escapes `\n`, `\r`, `\t`, `\e` (ESC, for color codes), `\\` and `\xHH`.
+//! With no `exit` step the process exits with 0. An invalid step exits with 64 (`EX_USAGE`)
+//! and a message on stderr, before any step runs.
+//!
+//! More steps (prompts, daemonizing children, signals) are added as tests need them.
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
+
+/// Exit status for an invalid script (`EX_USAGE` from `sysexits.h`).
+const EXIT_USAGE: u8 = 64;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Out(Vec<u8>),
+    Err(Vec<u8>),
+    Sleep(Duration),
+    Exit(u8),
+}
+
+fn main() -> ExitCode {
+    let parsed: Result<Vec<Step>, String> = std::env::args()
+        .skip(1)
+        .map(|arg| parse_step(&arg))
+        .collect();
+    let steps = match parsed {
+        Ok(steps) => steps,
+        Err(message) => {
+            eprintln!("outwait-testbin: {message}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    match run(&steps) {
+        Ok(code) => ExitCode::from(code),
+        // A closed pipe or similar is part of what tests may exercise; report it plainly.
+        Err(error) => {
+            eprintln!("outwait-testbin: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(steps: &[Step]) -> io::Result<u8> {
+    for step in steps {
+        match step {
+            Step::Out(text) => write_line(&mut io::stdout().lock(), text)?,
+            Step::Err(text) => write_line(&mut io::stderr().lock(), text)?,
+            Step::Sleep(duration) => thread::sleep(*duration),
+            Step::Exit(code) => return Ok(*code),
+        }
+    }
+    Ok(0)
+}
+
+fn write_line(out: &mut impl Write, text: &[u8]) -> io::Result<()> {
+    out.write_all(text)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+fn parse_step(arg: &str) -> Result<Step, String> {
+    let (kind, value) = arg
+        .split_once(':')
+        .ok_or_else(|| format!("step `{arg}` has no `:`"))?;
+    match kind {
+        "out" => Ok(Step::Out(unescape(value)?)),
+        "err" => Ok(Step::Err(unescape(value)?)),
+        "sleep" => value
+            .parse()
+            .map(|ms| Step::Sleep(Duration::from_millis(ms)))
+            .map_err(|_| format!("`sleep:{value}` needs milliseconds")),
+        "exit" => value
+            .parse()
+            .map(Step::Exit)
+            .map_err(|_| format!("`exit:{value}` needs a code from 0 to 255")),
+        _ => Err(format!("unknown step `{kind}`")),
+    }
+}
+
+fn unescape(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push(b'\n'),
+            Some('r') => out.push(b'\r'),
+            Some('t') => out.push(b'\t'),
+            Some('e') => out.push(0x1b),
+            Some('\\') => out.push(b'\\'),
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                let byte = u8::from_str_radix(&hex, 16)
+                    .ok()
+                    .filter(|_| hex.len() == 2)
+                    .ok_or_else(|| format!("`\\x{hex}` needs two hex digits"))?;
+                out.push(byte);
+            }
+            Some(other) => return Err(format!("unknown escape `\\{other}`")),
+            None => return Err("trailing `\\`".to_owned()),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_each_step() {
+        assert_eq!(parse_step("out:hi"), Ok(Step::Out(b"hi".to_vec())));
+        assert_eq!(parse_step("err:"), Ok(Step::Err(Vec::new())));
+        assert_eq!(
+            parse_step("sleep:25"),
+            Ok(Step::Sleep(Duration::from_millis(25)))
+        );
+        assert_eq!(parse_step("exit:3"), Ok(Step::Exit(3)));
+    }
+
+    #[test]
+    fn text_may_contain_colons() {
+        assert_eq!(parse_step("out:a:b"), Ok(Step::Out(b"a:b".to_vec())));
+    }
+
+    #[test]
+    fn rejects_bad_steps() {
+        assert!(parse_step("out").is_err());
+        assert!(parse_step("nope:1").is_err());
+        assert!(parse_step("sleep:soon").is_err());
+        assert!(parse_step("exit:256").is_err());
+    }
+
+    #[test]
+    fn unescapes() {
+        assert_eq!(
+            unescape(r"\e[31mred\e[0m\r\t\\\x00\xff").as_deref(),
+            Ok(&b"\x1b[31mred\x1b[0m\r\t\\\x00\xff"[..])
+        );
+        assert_eq!(unescape("héllo").as_deref(), Ok("héllo".as_bytes()));
+    }
+
+    #[test]
+    fn rejects_bad_escapes() {
+        assert!(unescape(r"\q").is_err());
+        assert!(unescape("\\").is_err());
+        assert!(unescape(r"\x4").is_err());
+        assert!(unescape(r"\xzz").is_err());
+    }
+}

@@ -15,7 +15,6 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 
 | Job | Runs | `just` recipe |
 | --- | --- | --- |
-| `changes` | detects whether a Cargo workspace exists | n/a |
 | `meta` | `typos`, `markdownlint-cli2`, `lychee --offline`, docs index, agent-file symlinks, `actionlint`, `zizmor` | `just meta` |
 | `fmt` | `cargo fmt --all --check` | `just fmt-check` |
 | `clippy` | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` | `just lint` |
@@ -24,9 +23,6 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 | `docs` | `cargo doc` with `RUSTDOCFLAGS=-D warnings` | `just doc` |
 | `deny` | `cargo deny check` (advisories, licenses, bans, sources) | `just deny` |
 | `ci-ok` | fails if any job above failed or was cancelled | n/a |
-
-Rust jobs are skipped while there's no `Cargo.toml`. The scaffold removes the `changes` job and
-the skip conditions ([scaffold checklist](workspace-scaffold.md)).
 
 ## Required check
 
@@ -63,8 +59,8 @@ Recommended `main` ruleset (set by the maintainer in repository settings):
 
 ## Dependency updates
 
-`.github/dependabot.yml` updates GitHub Actions weekly (grouped, 7-day cooldown). The cargo
-ecosystem is added at scaffold time. The Rust toolchain is bumped manually:
+`.github/dependabot.yml` updates GitHub Actions and cargo dependencies weekly (grouped, 7-day
+cooldown). The Rust toolchain is bumped manually:
 [update the toolchain](../../how-to/update-the-toolchain.md).
 
 ## Later

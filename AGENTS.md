@@ -11,9 +11,9 @@ all their output with timestamps, and lets callers read, search, wait on, watch 
 replies sized for an agent's context window. Read [the design](docs/explanation/design.md) before
 changing behavior.
 
-**Status:** pre-implementation. The repository holds design, conventions and CI. The Cargo
-workspace has not been scaffolded yet; when it is, follow
-[the workspace scaffold checklist](docs/reference/conventions/workspace-scaffold.md).
+**Status:** early implementation. The Cargo workspace is scaffolded and CI runs on it, but no
+commands work yet. New crates follow the
+[workspace scaffold checklist](docs/reference/conventions/workspace-scaffold.md).
 
 ## Read before you change something
 
@@ -30,7 +30,7 @@ workspace has not been scaffolded yet; when it is, follow
 ## Commands
 
 All checks go through [`just`](justfile). `just check` runs what CI runs; run it before every
-commit. Rust recipes print `skip` until the Cargo workspace exists.
+commit.
 
 ```sh
 just            # list recipes
@@ -71,6 +71,12 @@ Tool setup: [run checks locally](docs/how-to/run-checks-locally.md).
 ## Repository layout
 
 ```text
+Cargo.toml           workspace: shared metadata, dependencies, lints, profiles
+crates/
+  outwait-core/      library: job dir, log, supervisor, readers (no printing)
+  outwait/           CLI; binaries `outwait` and `ow`
+  outwait-mcp/       MCP server (stub)
+  outwait-testbin/   scriptable fixture process for tests
 AGENTS.md            this file (CLAUDE.md, GEMINI.md -> AGENTS.md)
 docs/                Diátaxis: tutorials/ how-to/ reference/ explanation/
   explanation/design.md        the design; start here
@@ -83,10 +89,6 @@ scripts/             small repo-maintenance scripts used by just and CI
 rust-toolchain.toml  pinned toolchain; rustfmt.toml, clippy.toml, deny.toml: tool config
 LICENSE-MIT, LICENSE-APACHE   dual license (ADR 0006)
 ```
-
-Planned crates (see the [scaffold checklist](docs/reference/conventions/workspace-scaffold.md)):
-`crates/outwait-core`, `crates/outwait` (binaries `outwait`, `ow`), `crates/outwait-mcp`,
-`crates/outwait-testbin`.
 
 ## Git workflow (summary)
 

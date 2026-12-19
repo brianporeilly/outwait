@@ -1,0 +1,11 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Run long commands in the background; read, search, wait on and kill them from a terminal or an agent.
+
+Usage: outwait
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

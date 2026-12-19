@@ -3,11 +3,6 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-has_rust := path_exists(justfile_directory() / "Cargo.toml")
-
-# Rust recipes skip until the Cargo workspace exists (removed at scaffold time).
-rust_guard := if has_rust == "true" { "true" } else { "echo 'skip (no Cargo workspace yet)'; exit 0" }
-
 # List recipes
 default:
     @just --list
@@ -45,38 +40,38 @@ actions:
 
 # Format Rust code
 fmt:
-    {{ rust_guard }}; cargo fmt --all
+    cargo fmt --all
 
 # Check Rust formatting
 fmt-check:
-    {{ rust_guard }}; cargo fmt --all --check
+    cargo fmt --all --check
 
 # Clippy, warnings are errors
 lint:
-    {{ rust_guard }}; cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 # Tests (nextest) and doctests
 test:
-    {{ rust_guard }}; cargo nextest run --workspace --all-features --locked
-    {{ rust_guard }}; cargo test --doc --workspace --all-features --locked
+    cargo nextest run --workspace --all-features --locked
+    cargo test --doc --workspace --all-features --locked
 
 # API docs, warnings are errors
 doc:
-    {{ rust_guard }}; RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 # Dependency licenses, advisories, bans, sources
 deny:
-    {{ rust_guard }}; cargo deny --all-features check
+    cargo deny --all-features check
 
 # Build with the minimum supported Rust version
 msrv:
-    {{ rust_guard }}; msrv="$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"; \
+    msrv="$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"; \
         rustup toolchain install "$msrv" --profile minimal; \
         cargo +"$msrv" check --workspace --all-targets --all-features --locked
 
 # Coverage report in target/llvm-cov/html (informational)
 coverage:
-    {{ rust_guard }}; cargo llvm-cov nextest --workspace --all-features --html
+    cargo llvm-cov nextest --workspace --all-features --html
 
 # Print the commands that install the tools these recipes need
 setup:

@@ -10,3 +10,5 @@ All notable changes to this project are documented here. The format follows
 
 - Design, conventions for agents and contributors, and CI for docs and workflows.
 - Dual license: MIT OR Apache-2.0.
+- Cargo workspace with `outwait-core`, the `outwait` and `ow` binaries (only `--help` and
+  `--version` so far), an `outwait-mcp` stub and the `outwait-testbin` test fixture.

@@ -27,8 +27,6 @@ Use this before every commit to run what CI runs.
 
 ## Troubleshooting
 
-- **`skip (no Cargo workspace yet)`** from Rust recipes is expected until the workspace is
-  scaffolded.
 - **`CLAUDE.md` or `GEMINI.md` is not a symlink** on Windows: enable symlinks
   (`git config core.symlinks true` with Developer Mode on) and check out again.
 - **`zizmor` reports a finding:** fix the workflow; see

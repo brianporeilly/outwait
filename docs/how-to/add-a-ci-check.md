@@ -3,7 +3,7 @@
 Use this to add a lint, test step or tool to CI while keeping `just check` identical to CI.
 
 1. Add a `just` recipe that runs the check, and add it to `check` (or to `meta` for non-Rust
-   checks). Rust recipes start with `{{ rust_guard }}` until the workspace exists.
+   checks).
 2. Add the step to `.github/workflows/ci.yml`:
    - in an existing job if it's quick and fits, or in a new job with
      `permissions: contents: read`;

@@ -1,0 +1,19 @@
+//! Core library for outwait.
+//!
+//! This crate will hold everything that isn't command-line parsing: the job directory layout, the
+//! framed output log, the per-job supervisor, output normalization and the wait conditions. See
+//! the [design](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/design.md).
+//!
+//! The library never prints. It writes to the writers it is given, so the binaries decide what
+//! goes to stdout and stderr.
+#![warn(missing_docs)]
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
+/// Version of the JSON output schema, emitted as `"v"` in every JSON object.
+///
+/// Adding fields is compatible. Removing a field or changing its meaning bumps this number.
+///
+/// ```
+/// assert_eq!(outwait_core::SCHEMA_VERSION, 1);
+/// ```
+pub const SCHEMA_VERSION: u32 = 1;

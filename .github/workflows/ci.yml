@@ -20,22 +20,6 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
-  # Removed when the Cargo workspace is scaffolded (workspace-scaffold.md).
-  changes:
-    name: Detect workspace
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      rust: ${{ steps.detect.outputs.rust }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: detect
-        run: |
-          if [ -f Cargo.toml ]; then echo "rust=true"; else echo "rust=false"; fi >> "$GITHUB_OUTPUT"
-
   meta:
     name: Docs, spelling, workflows
     runs-on: ubuntu-latest
@@ -69,8 +53,6 @@ jobs:
 
   fmt:
     name: Format
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -83,8 +65,6 @@ jobs:
 
   clippy:
     name: Clippy
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,8 +78,6 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -121,8 +99,6 @@ jobs:
 
   msrv:
     name: MSRV
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -148,8 +124,6 @@ jobs:
 
   docs:
     name: API docs
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -165,8 +139,6 @@ jobs:
 
   deny:
     name: Dependencies
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
