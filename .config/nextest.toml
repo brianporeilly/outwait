@@ -1,0 +1,14 @@
+# Test runner profiles; see docs/reference/conventions/testing.md.
+[profile.default]
+# Report tests slower than 30s, and kill them after 2 minutes.
+slow-timeout = { period = "30s", terminate-after = 4 }
+# Leaked child processes make a test fail rather than hang the run.
+leak-timeout = { period = "500ms", result = "fail" }
+
+[profile.ci]
+fail-fast = false
+retries = 0
+failure-output = "immediate-final"
+
+[profile.ci.junit]
+path = "junit.xml"

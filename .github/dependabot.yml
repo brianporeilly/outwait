@@ -1,0 +1,14 @@
+# The cargo ecosystem is added when the workspace is scaffolded (workspace-scaffold.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

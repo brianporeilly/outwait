@@ -1,0 +1,36 @@
+name: Bug report
+description: Something outwait does wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Relevant output, ideally with `--json` and `OUTWAIT_LOG=debug`.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      placeholder: outwait 0.1.0, Linux x86_64 (Fedora 43)
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: Agent harness, if any
+      placeholder: none, Claude Code, Codex, Strands-based, ...

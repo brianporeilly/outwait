@@ -1,0 +1,14 @@
+# Markdown style; see docs/reference/conventions/documentation.md.
+config:
+  default: true
+  MD013: false            # no fixed line length; wrap prose at ~100 columns by habit
+  MD024:
+    siblings_only: true   # repeated headings allowed in different sections
+  MD033:
+    allowed_elements: [details, summary, br]
+globs:
+  - "**/*.md"
+ignores:
+  - "target/**"
+  - "**/node_modules/**"
+  - ".github/PULL_REQUEST_TEMPLATE.md"  # becomes a PR body, which has no H1

@@ -1,0 +1,13 @@
+# Decisions
+
+Architecture decision records (ADRs): short documents that capture one decision, its context and
+its consequences. How to write one: [record a decision](../../how-to/record-a-decision.md).
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0000](0000-template.md) | Template | n/a |
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0002](0002-daemonless-per-job-supervisor.md) | Daemonless, one supervisor per job | Accepted |
+| [0003](0003-toolchain-and-quality-gates.md) | Toolchain pinning and quality gates | Accepted |
+| [0004](0004-diataxis-documentation.md) | Documentation follows Diátaxis | Accepted |
+| [0005](0005-single-agent-instructions-file.md) | One agent instructions file | Accepted |

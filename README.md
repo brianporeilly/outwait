@@ -11,4 +11,8 @@ ow read build --tail 50 --ts elapsed          # bounded, normalized view of the 
 ow run --until 'Listening on' -- cargo run    # start, return once ready, keep running
 ```
 
-**Status:** design phase, see [docs/DESIGN.md](docs/DESIGN.md). Nothing is implemented yet.
+**Status:** design phase; nothing is implemented yet.
+
+- [Design](docs/explanation/design.md)
+- [Documentation](docs/README.md)
+- [Contributing](CONTRIBUTING.md) and [agent instructions](AGENTS.md)

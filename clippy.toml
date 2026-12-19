@@ -1,0 +1,4 @@
+# MSRV is read from rust-version in Cargo.toml; don't repeat it here.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-dbg-in-tests = true

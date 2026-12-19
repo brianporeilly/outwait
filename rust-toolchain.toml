@@ -1,0 +1,5 @@
+# Pinned toolchain. Bump with docs/how-to/update-the-toolchain.md.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,5 @@
+# Spell checker configuration: https://github.com/crate-ci/typos
+[files]
+extend-exclude = ["target/", "*.snap", "Cargo.lock"]
+
+[default.extend-words]

@@ -1,6 +1,8 @@
 # outwait — design
 
-Status: **draft**, open for markup. Nothing here is implemented yet.
+Status: **draft**, open for markup. Nothing here is implemented yet. Settled decisions are
+recorded as [ADRs](decisions/README.md); where this page and an accepted ADR disagree, the ADR
+wins and this page gets fixed.
 
 `outwait` (alias `ow`) runs long commands — container builds, compiles, test
 suites, `badblocks`, servers — in a way that both humans and coding agents can
@@ -42,8 +44,8 @@ Agents (and people) running long commands repeatedly get these wrong:
 
 ## 2. Architecture: daemonless, one supervisor per job
 
-```
-caller ──> ow run ... ──fork/setsid/double-fork──> supervisor ──spawn──> command
+```text
+caller ──> ow run ... ──re-exec + setsid──────────> supervisor ──spawn──> command
    │          │                                        │  (subreaper, holds flock,
    │          │ (returns id, or becomes a reader        │   owns pty/pipes)
    │          │  if --until/--wait given)               ▼
@@ -52,8 +54,10 @@ caller ──> ow run ... ──fork/setsid/double-fork──> supervisor ──
                                                     events.jsonl  exit.json  lock
 ```
 
-- **No daemon.** `ow run` forks a detached **supervisor** (`setsid`, double
-  fork) and returns. The supervisor owns the child's stdio, writes the log, and
+- **No daemon.** `ow run` starts a detached **supervisor** and returns. The
+  supervisor is our own binary re-executed (`outwait __supervise <job-dir>`,
+  with `setsid` in `pre_exec`), never a bare `fork()` of the CLI process
+  ([ADR 0002](decisions/0002-daemonless-per-job-supervisor.md)). The supervisor owns the child's stdio, writes the log, and
   records the exit. All state is files; readers are independent stateless
   processes, so any number of `wait`/`watch`/`read` calls can run concurrently.
 - **Process tree control.** The child is started in its own process group.
@@ -86,7 +90,7 @@ Commands that take an id also accept a bare name, meaning its latest job.
 
 One append-only `log.bin` of framed records:
 
-```
+```text
 record = stream:u8 (out|err|pty|meta)  ts:u64 (monotonic ns since start)  len:u32  bytes
 ```
 
@@ -101,7 +105,7 @@ record = stream:u8 (out|err|pty|meta)  ts:u64 (monotonic ns since start)  len:u3
 ### I/O modes (`--io`)
 
 | Mode | stdin | stdout | stderr | Notes |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `hybrid` (**default**) | `/dev/null` | PTY | pipe | stdout line-buffers (`isatty(1)`), streams stay separate, prompts fail fast |
 | `pty` | PTY | PTY | PTY (merged) | most faithful; records tagged `pty` |
 | `pipes` | `/dev/null` | pipe | pipe | plainest; may block-buffer |
@@ -114,12 +118,14 @@ record = stream:u8 (out|err|pty|meta)  ts:u64 (monotonic ns since start)  len:u3
 **Record everything raw; decide at display time.**
 
 At run time (`--color-env`):
+
 - `default` (**default**): leave color on; PTY side gets `TERM=xterm-256color`.
 - `off`: `NO_COLOR=1`, `TERM=dumb`, `CLICOLOR=0`, `CARGO_TERM_COLOR=never`, …
 - `force`: `CLICOLOR_FORCE=1`, `FORCE_COLOR=1`, … (useful in `hybrid`, where
   stderr is a pipe and tools would otherwise drop color there).
 
 At display time (`--color=auto|always|never`, git/ls semantics):
+
 - `auto`: keep SGR colors only if stdout is a TTY **and** not `--json`. Agents
   capture output, so they get plain text with no flags.
 - `--json`: always stripped.
@@ -132,6 +138,7 @@ At display time (`--color=auto|always|never`, git/ls semantics):
 ### Normalized view
 
 `read`/`watch`/`wait` show a normalized view by default:
+
 - `\r`-redrawn lines (progress bars) collapse to their final state.
 - Non-SGR escapes removed (see above); invalid UTF-8 replaced lossily.
 - Overlong lines truncated with a marker.
@@ -190,7 +197,7 @@ looks like a prompt (`?`, `:`, `[y/N]`, `password`) is flagged
 
 ## 5. CLI surface (draft)
 
-```
+```text
 ow run   [--name N] [--io hybrid|pty|pipes] [--stdin null|pipe]
          [--color-env default|off|force] [--env K=V]... [--cwd DIR] [--cgroup]
          [--until RE] [--fail-on RE] [--stall DUR] [--timeout DUR]  # => run + wait
@@ -215,8 +222,12 @@ All commands accept `--json`; human output is the default on a TTY.
 
 ### JSON envelope (wait / run-with-wait / status)
 
+Every JSON object carries `"v"`, the output schema version. Adding fields is
+compatible; removing or changing a field bumps `v`.
+
 ```json
 {
+  "v": 1,
   "id": "build-1",
   "fired": "exit|match|fail_match|stall|timeout|probe",
   "state": "running|exited|killed|lost",
@@ -238,8 +249,8 @@ All commands accept `--json`; human output is the default on a TTY.
 - **`outwait-mcp`**: thin MCP server mapping tools 1:1 onto the CLI, with the
   inner command as a **separate structured field** so permission layers can
   inspect it.
-- **Per-harness snippets** (`docs/harnesses/`): a short skill/prompt for Claude
-  Code, Codex, Strands-based harnesses, explaining run → wait (background) →
+- **Per-harness guides** (`docs/how-to/integrate-with-<harness>.md`): a short
+  skill/prompt for Claude Code, Codex, Strands-based harnesses, explaining run → wait (background) →
   read, so agents stop improvising `nohup … &`.
 - **Permissions caveat:** allowlists/hooks that match on command strings see
   `ow run -- rm -rf …` as `ow`. Document hook rules per harness that parse
@@ -255,7 +266,8 @@ All commands accept `--json`; human output is the default on a TTY.
 
 ## 8. Implementation plan
 
-1. Workspace: `outwait-core` (log format, job dir, supervisor, reader),
+1. Workspace, following the
+   [scaffold checklist](../reference/conventions/workspace-scaffold.md): `outwait-core` (log format, job dir, supervisor, reader),
    `outwait` (CLI, binaries `outwait` + `ow`), `outwait-mcp` (stub).
 2. Supervisor: spawn with `hybrid`/`pipes`/`pty`, framed log, `exit.json`,
    flock, subreaper, process-group kill.
