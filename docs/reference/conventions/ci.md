@@ -56,8 +56,8 @@ Recommended `main` ruleset (set by the maintainer in repository settings):
 - Jobs install the toolchain from `rust-toolchain.toml` with `rustup toolchain install`; no
   third-party toolchain action.
 - `Swatinem/rust-cache` caches the cargo registry and `target/`.
-- Extra cargo tools (`cargo-nextest`, `cargo-deny`, `actionlint`) come from
-  `taiki-e/install-action` as prebuilt binaries.
+- Extra cargo tools (`cargo-nextest`, `cargo-deny`) come from `taiki-e/install-action` as
+  prebuilt binaries. `actionlint` runs from the pinned `actionlint-py` PyPI package through `pipx`.
 - Environment for all jobs: `CARGO_TERM_COLOR=always`, `CARGO_INCREMENTAL=0`, `RUST_BACKTRACE=1`.
   Don't set `RUSTFLAGS` globally (it invalidates caches); pass `-D warnings` to the command.
 
