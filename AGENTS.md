@@ -81,6 +81,7 @@ scripts/             small repo-maintenance scripts used by just and CI
 .github/             CI workflow, Dependabot, issue and PR templates
 .config/nextest.toml test runner profiles
 rust-toolchain.toml  pinned toolchain; rustfmt.toml, clippy.toml, deny.toml: tool config
+LICENSE-MIT, LICENSE-APACHE   dual license (ADR 0006)
 ```
 
 Planned crates (see the [scaffold checklist](docs/reference/conventions/workspace-scaffold.md)):

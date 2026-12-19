@@ -21,7 +21,7 @@ crates/
 
 - [ ] `[workspace]` with `members = ["crates/*"]` and `resolver = "3"`.
 - [ ] `[workspace.package]`: `version = "0.0.0"`, `edition = "2024"`, `rust-version` (pinned
-      toolchain minus two minor versions), `license` (maintainer decision), `repository`,
+      toolchain minus two minor versions), `license = "MIT OR Apache-2.0"`, `repository`,
       `homepage`, `description`.
 - [ ] `[workspace.lints]` exactly as in [Rust conventions](rust.md#lints).
 - [ ] `[workspace.dependencies]` with every dependency used.
@@ -57,13 +57,13 @@ crates/
 - [ ] Remove `rust_guard` from the `justfile` recipes.
 - [ ] Add the `cargo` ecosystem to `.github/dependabot.yml` (weekly, grouped minor and patch, 7-day
       cooldown, `build(deps)` prefix).
-- [ ] Add `license` allow-list confirmation in `deny.toml` matching the chosen license.
 - [ ] Update `AGENTS.md` "Status" and "Repository layout".
 - [ ] Add a `CHANGELOG.md` entry.
 - [ ] `just check` passes locally and `CI OK` passes on the PR.
 
 ## Decisions to record before or with the scaffold
 
-- [ ] License (maintainer).
+The license is settled: [ADR 0006](../../explanation/decisions/0006-dual-mit-apache-license.md).
+
 - [ ] File watching: `notify` crate vs. direct inotify/kqueue.
 - [ ] Log record format version 1 (header, framing, index).

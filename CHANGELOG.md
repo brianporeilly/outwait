@@ -9,3 +9,4 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Design, conventions for agents and contributors, and CI for docs and workflows.
+- Dual license: MIT OR Apache-2.0.
