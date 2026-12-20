@@ -50,7 +50,7 @@ caller ──> ow run ... ──re-exec + setsid──────────> 
    │          │ (returns id, or becomes a reader        │   owns pty/pipes)
    │          │  if --until/--wait given)               ▼
    │          ▼                                  $STATE/jobs/<id>/
-   └──> ow wait/read/watch/status ── read-only ──>  meta.json  log.bin  index
+   └──> ow wait/read/watch/status ── read-only ──>  meta.json  log/*.owlog  log/*.owidx
                                                     events.jsonl  exit.json  lock
 ```
 
@@ -68,7 +68,8 @@ caller ──> ow run ... ──re-exec + setsid──────────> 
   life. Lock free + no `exit.json` ⇒ state `lost` (supervisor died), never
   "running forever".
 - **Following the log.** Readers use inotify (Linux) / kqueue (macOS) with a
-  polling fallback.
+  polling fallback; events are only hints, and readers never sleep more than
+  250 ms ([ADR 0009](decisions/0009-follow-logs-with-inotify-kqueue-and-polling.md)).
 - A daemon is only reconsidered if a later feature (cross-host, central event
   bus) genuinely needs one.
 
@@ -88,19 +89,26 @@ Commands that take an id also accept a bare name, meaning its latest job.
 
 ### Log format
 
-One append-only `log.bin` of framed records:
+Segmented, append-only binary log of framed chunk records
+([ADR 0010](decisions/0010-output-log-format-v1.md); byte layout in the
+[log format reference](../reference/log-format.md)):
 
 ```text
-record = stream:u8 (out|err|pty|meta)  ts:u64 (monotonic ns since start)  len:u32  bytes
+log/<start>.owlog  = header(32) record*
+record             = ts:u64 (monotonic ns since start)  len:u32  stream:u8 (out|err|pty|meta)  flags:u8  reserved:u16  bytes
 ```
 
 - stdout and stderr are **combined in true arrival order** and filterable by
   stream at read time.
 - **Timestamps are always recorded**; showing them is a display option.
-- A sparse `index` (byte offset ↔ line number ↔ timestamp every N lines) makes
-  `--tail`, `--since`, and line addressing cheap on huge logs.
-- Size cap per job (`--max-log`, default e.g. 1 GiB) with head+tail retention
-  when exceeded; omission is always reported. `ow gc` removes old jobs.
+- **Cursors are global byte offsets** of record boundaries, stable for the life
+  of the job.
+- A sparse per-segment index (offset, timestamp, newline counts per stream about
+  every 1 MiB) makes line and time lookups cheap on huge logs; `--tail` reads
+  backwards from the end.
+- Size cap per job (`--max-log`, default 1 GiB, 64 MiB segments) keeps the first
+  segment and the newest ones; omissions are recorded and always reported.
+  `ow gc` removes old jobs.
 
 ### I/O modes (`--io`)
 
@@ -266,7 +274,7 @@ compatible; removing or changing a field bumps `v`.
 
 ## 8. Implementation plan
 
-1. Workspace, following the
+1. Workspace (done), following the
    [scaffold checklist](../reference/conventions/workspace-scaffold.md): `outwait-core` (log format, job dir, supervisor, reader),
    `outwait` (CLI, binaries `outwait` + `ow`), `outwait-mcp` (stub).
 2. Supervisor: spawn with `hybrid`/`pipes`/`pty`, framed log, `exit.json`,
