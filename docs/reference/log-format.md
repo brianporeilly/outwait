@@ -1,7 +1,7 @@
 # Output log format (version 1)
 
-**Status:** accepted in [ADR 0010](../explanation/decisions/0010-output-log-format-v1.md); not
-implemented yet.
+**Status:** accepted in [ADR 0010](../explanation/decisions/0010-output-log-format-v1.md).
+Segments and records are implemented in `outwait_core::log`; the index (`.owidx`) isn't yet.
 
 Byte-level specification of a job's output log. All integers are little-endian and unsigned.
 

@@ -17,3 +17,5 @@
 /// assert_eq!(outwait_core::SCHEMA_VERSION, 1);
 /// ```
 pub const SCHEMA_VERSION: u32 = 1;
+
+pub mod log;
