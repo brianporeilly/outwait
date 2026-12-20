@@ -1,6 +1,6 @@
 # 0010. Output log format, version 1
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 
 ## Context

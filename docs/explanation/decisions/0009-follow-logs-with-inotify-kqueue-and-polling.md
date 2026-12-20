@@ -1,6 +1,6 @@
 # 0009. Follow logs with inotify, kqueue and polling
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 
 ## Context

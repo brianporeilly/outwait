@@ -66,7 +66,7 @@ crates/
 
 The license is settled: [ADR 0006](../../explanation/decisions/0006-dual-mit-apache-license.md).
 
-- [ ] File watching: proposed in
+- [x] File watching:
       [ADR 0009](../../explanation/decisions/0009-follow-logs-with-inotify-kqueue-and-polling.md).
-- [ ] Log record format version 1: proposed in
+- [x] Log record format version 1:
       [ADR 0010](../../explanation/decisions/0010-output-log-format-v1.md).

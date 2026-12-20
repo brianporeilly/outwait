@@ -69,8 +69,7 @@ caller ──> ow run ... ──re-exec + setsid──────────> 
   "running forever".
 - **Following the log.** Readers use inotify (Linux) / kqueue (macOS) with a
   polling fallback; events are only hints, and readers never sleep more than
-  250 ms ([ADR 0009](decisions/0009-follow-logs-with-inotify-kqueue-and-polling.md),
-  proposed).
+  250 ms ([ADR 0009](decisions/0009-follow-logs-with-inotify-kqueue-and-polling.md)).
 - A daemon is only reconsidered if a later feature (cross-host, central event
   bus) genuinely needs one.
 
@@ -91,7 +90,7 @@ Commands that take an id also accept a bare name, meaning its latest job.
 ### Log format
 
 Segmented, append-only binary log of framed chunk records
-([ADR 0010](decisions/0010-output-log-format-v1.md), proposed; byte layout in the
+([ADR 0010](decisions/0010-output-log-format-v1.md); byte layout in the
 [log format reference](../reference/log-format.md)):
 
 ```text
