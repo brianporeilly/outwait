@@ -44,12 +44,15 @@ Profiles are in `.config/nextest.toml`. `default` terminates tests that run past
    tool. Mark genuinely slow tests and keep them few.
 6. **Snapshots are redacted.** Timestamps, durations, job ids, paths, PIDs and byte counts that
    vary are redacted with `insta` redactions or filters. Review snapshot changes like code.
-7. **Platform-specific behavior is tested where it applies.** Use
+7. **Both follow modes are tested.** Tests that wait for output run with the native file-watching
+   backend and again with `OUTWAIT_POLL=1`
+   ([ADR 0009](../../explanation/decisions/0009-follow-logs-with-inotify-kqueue-and-polling.md)).
+8. **Platform-specific behavior is tested where it applies.** Use
    `#[cfg(target_os = "linux")]` on tests for Linux-only behavior (subreaper, cgroups) rather than
    skipping at runtime.
-8. **No flaky tests, no retries.** A test that fails intermittently is a bug to fix now or to
+9. **No flaky tests, no retries.** A test that fails intermittently is a bug to fix now or to
    report in an issue with the `flaky` label; never paper over it with retries or `#[ignore]`.
-9. **Test the contract.** Every documented flag, JSON field and exit code has at least one test.
+10. **Test the contract.** Every documented flag, JSON field and exit code has at least one test.
 
 ## Acceptance tests from the design
 
