@@ -24,15 +24,24 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 | `deny` | `cargo deny check` (advisories, licenses, bans, sources) | `just deny` |
 | `ci-ok` | fails if any job above failed or was cancelled | n/a |
 
-## Required check
+`meta` also runs the tests for the commit title checker (`just commit-title-tests`). The PR title
+itself is checked by a separate workflow, `.github/workflows/pr-title.yml` (`just commit-title`).
 
-Branch protection requires exactly one check: **`CI OK`** (the `ci-ok` job). New jobs only need to
-be added to its `needs` list; the protection settings don't change.
+## Required checks
 
-Recommended `main` ruleset (set by the maintainer in repository settings):
+Branch protection requires two checks:
 
-- require a pull request before merging; require the `CI OK` check to pass
-- require linear history (squash merge)
+- **`CI OK`** (the `ci-ok` job in `ci.yml`). New CI jobs only need to be added to its `needs` list;
+  the protection settings don't change.
+- **`Conventional PR title`** (`pr-title.yml`). It lives in its own workflow because it must rerun
+  when a title is edited, without rerunning all of CI. See
+  [git and PR conventions](git-and-prs.md#pr-titles-conventional-commits-enforced).
+
+Recommended `main` ruleset and settings (set by the maintainer in repository settings):
+
+- require a pull request before merging; require both checks to pass
+- allow squash merging only, with the default commit message set to **Pull request title**
+- require linear history
 - block force pushes and deletion
 - optional: enable the merge queue (the workflow already listens for `merge_group`)
 

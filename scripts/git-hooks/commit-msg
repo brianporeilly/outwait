@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Optional local hook: checks the commit subject. Install with `just hooks`.
+set -euo pipefail
+subject="$(head -n1 "$1")"
+case "$subject" in
+  "fixup! "* | "squash! "* | "amend! "* | "Merge "*) exit 0 ;;
+esac
+exec "$(git rev-parse --show-toplevel)/scripts/check-commit-title.sh" "$subject"
