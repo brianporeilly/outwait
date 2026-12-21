@@ -27,7 +27,7 @@ mod writer;
 mod tests;
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use format::{MAX_PAYLOAD, Stream};
 pub use reader::{Batch, Item, LogReader, Record};
@@ -94,4 +94,13 @@ impl LogError {
         let path = path.into();
         move |source| Self::Io { path, source }
     }
+}
+
+/// The newest segment file of the log in `dir`, if it has one.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "used by the kqueue watcher")
+)]
+pub(crate) fn newest_segment(dir: &Path) -> Option<PathBuf> {
+    format::list_segments(dir).ok()?.pop().map(|(_, path)| path)
 }

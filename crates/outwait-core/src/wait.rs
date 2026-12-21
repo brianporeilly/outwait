@@ -1,5 +1,5 @@
 //! Waiting on a job: for its exit, for a line of output to match, for it to go quiet, or for a
-//! time limit.
+//! time limit; and [following](follow) its output as it is written.
 //!
 //! [`wait`] polls the job's state and follows its log from a cursor, so output written before
 //! the wait began is matched too. Lines are matched in the [normalized](crate::normalize) form,
@@ -16,10 +16,8 @@ use serde::Serialize;
 use crate::job::{JobDir, JobError, JobState, files};
 use crate::log::LogError;
 use crate::normalize::{Options, normalize};
+use crate::sys::follow::Watcher;
 use crate::view::{Follower, Line};
-
-/// How often the job is checked.
-const POLL: Duration = Duration::from_millis(100);
 
 /// How long to give a job that exited without leftovers to finish draining.
 const SETTLE: Duration = Duration::from_secs(1);
@@ -96,6 +94,7 @@ pub fn wait(dir: &JobDir, conditions: &Conditions) -> Result<Outcome, WaitError>
     let started = Instant::now();
     let deadline = conditions.timeout.map(|timeout| started + timeout);
     let mut follower = Follower::new(&dir.file(files::LOG), conditions.since);
+    let mut watcher = Watcher::new(dir.path());
     let mut last_output = started;
     let outcome = |fired, matched| Outcome {
         fired,
@@ -112,6 +111,7 @@ pub fn wait(dir: &JobDir, conditions: &Conditions) -> Result<Outcome, WaitError>
             }
         })? {
             last_output = Instant::now();
+            watcher.saw_change();
         }
         if matched.is_none() {
             // A line still being written can match too, for example a prompt.
@@ -154,14 +154,75 @@ pub fn wait(dir: &JobDir, conditions: &Conditions) -> Result<Outcome, WaitError>
         if deadline.is_some_and(|deadline| now >= deadline) {
             return Ok(outcome(Fired::Timeout, None));
         }
-        let mut pause = POLL;
+        // Until something changes, a deadline passes, or the watcher's longest sleep (the job's
+        // drain, a released lock, makes no file event).
+        let mut pause = Duration::MAX;
         if let Some(deadline) = deadline {
             pause = pause.min(deadline - now);
         }
         if let Some(stall) = conditions.stall {
             pause = pause.min((last_output + stall).saturating_duration_since(now));
         }
-        thread::sleep(pause);
+        watcher.wait(pause);
+    }
+}
+
+/// Follows the job's output from `since` until the job is drained (its output closed and no
+/// process left), the job is lost, or `timeout` passes, calling `emit` for each line as it is
+/// completed and, at the end, for lines left without a newline.
+///
+/// Returns why it ended: [`Fired::Exit`] once drained, [`Fired::Lost`] or [`Fired::Timeout`]; or
+/// `None` if `emit` returned `false` to stop early.
+///
+/// # Errors
+///
+/// [`WaitError`] if the job's state or log can't be read.
+pub fn follow(
+    dir: &JobDir,
+    since: u64,
+    timeout: Option<Duration>,
+    mut emit: impl FnMut(&Line) -> bool,
+) -> Result<Option<Fired>, WaitError> {
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    let mut follower = Follower::new(&dir.file(files::LOG), since);
+    let mut watcher = Watcher::new(dir.path());
+    let mut stopped = false;
+    loop {
+        // The state first: once drained, everything is in the log when it's read.
+        let state = dir.state()?;
+        let progressed = follower.poll(|line| {
+            if !stopped {
+                stopped = !emit(&line);
+            }
+        })?;
+        if stopped {
+            return Ok(None);
+        }
+        if progressed {
+            watcher.saw_change();
+        }
+        let fired = match state {
+            JobState::Exited {
+                draining: false, ..
+            } => Some(Fired::Exit),
+            JobState::Lost => Some(Fired::Lost),
+            _ if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
+                Some(Fired::Timeout)
+            }
+            _ => None,
+        };
+        if let Some(fired) = fired {
+            for line in follower.partials() {
+                if !emit(&line) {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(fired));
+        }
+        let pause = deadline.map_or(Duration::MAX, |deadline| {
+            deadline.saturating_duration_since(Instant::now())
+        });
+        watcher.wait(pause);
     }
 }
 

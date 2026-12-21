@@ -24,6 +24,7 @@ use cmd::read::ReadArgs;
 use cmd::run::RunArgs;
 use cmd::status::StatusArgs;
 use cmd::wait::WaitArgs;
+use cmd::watch::WatchArgs;
 
 /// Environment variable that controls diagnostic logging (same syntax as `RUST_LOG`).
 const LOG_ENV: &str = "OUTWAIT_LOG";
@@ -64,6 +65,7 @@ enum Command {
     Wait(WaitArgs),
     Status(StatusArgs),
     Read(ReadArgs),
+    Watch(WatchArgs),
     Kill(KillArgs),
     /// Supervise a job directory. Internal: `outwait run` starts this; don't run it yourself.
     #[command(name = "__supervise", hide = true)]
@@ -196,6 +198,7 @@ pub fn main() -> ExitCode {
         Some(Command::Wait(args)) => (args.json, cmd::wait::wait(&args)),
         Some(Command::Status(args)) => (args.json, cmd::status::status(&args)),
         Some(Command::Read(args)) => (args.json, cmd::read::read(&args)),
+        Some(Command::Watch(args)) => (args.json, cmd::watch::watch(&args)),
         Some(Command::Kill(args)) => (args.json, cmd::kill::kill(&args)),
     };
     match result {

@@ -23,5 +23,6 @@ pub mod job;
 pub mod log;
 pub mod normalize;
 pub mod supervisor;
+mod sys;
 pub mod view;
 pub mod wait;

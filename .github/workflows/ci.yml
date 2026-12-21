@@ -101,6 +101,10 @@ jobs:
         with:
           tool: cargo-nextest@0.9.154
       - run: cargo nextest run --workspace --all-features --locked --profile ci
+      - name: Tests with polling instead of inotify or kqueue
+        run: cargo nextest run --workspace --all-features --locked --profile ci
+        env:
+          OUTWAIT_POLL: "1"
       - run: cargo test --doc --workspace --all-features --locked
 
   msrv:

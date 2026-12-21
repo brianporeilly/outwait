@@ -1,0 +1,66 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Follow a job's output as it is written, until the job is over.
+
+Prints each line once it is complete, as `read` shows it, and lines still without a newline when the job ends. Stops once the command has exited and nothing of the job is left (or with `--timeout`), then prints how the job ended on stderr and exits like `wait`.
+
+Usage: outwait watch [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Job id, or a name for that name's latest job
+
+Options:
+      --grep <REGEX>
+          Only lines that match this regular expression (as `read` shows them, without color)
+
+      --stream <STREAM>
+          Which output to show
+          
+          [default: both]
+          [possible values: out, err, both]
+
+      --since <CURSOR>
+          Start at this cursor (default: the start, so earlier output is shown first)
+          
+          [default: 0]
+
+      --timeout <DURATION>
+          Stop after this long (exits with 124); by default, watch until the job is over
+
+      --raw
+          Print the output as recorded: no `\r` handling, every escape sequence kept, no cut lines
+
+      --color <COLOR>
+          Keep colors and styles: `auto` keeps them on a terminal, unless `NO_COLOR` is set
+
+          Possible values:
+          - auto:   When stdout is a terminal, unless `NO_COLOR` is set (or `CLICOLOR_FORCE` forces it)
+          - always: Keep them
+          - never:  Remove them
+          
+          [default: auto]
+
+      --max-line <N>
+          Cut lines longer than N characters (0: no limit)
+          
+          [default: 2000]
+
+      --ts <TS>
+          Put a timestamp before each line (human output; JSON lines always have `ts_s`)
+
+          Possible values:
+          - none:    No timestamps
+          - elapsed: Time since the job started: `[02:13.4]`
+          - delta:   Time since the previous line shown: `[+0.840s]`
+          - abs:     Wall-clock time in UTC: `[2026-12-21T14:03:22.120Z]`
+          
+          [default: none]
+
+      --json
+          Print one JSON object per line, then one for the end
+
+  -h, --help
+          Print help (see a summary with '-h')
