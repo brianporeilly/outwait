@@ -28,7 +28,8 @@ nothing is lost if a tool call times out.
    `ow kill NAME` to stop it.
 5. Read output in bounded slices, never all at once: `ow read NAME --tail 50`,
    `ow read NAME --stream err --tail 50`, or page with `ow read NAME --json --max-bytes 64K` and
-   then `--since CURSOR` from the reply.
+   then `--since CURSOR` from the reply. To find something, search instead of reading:
+   `ow read NAME --grep 'error|FAILED' -C 3 --head 20`.
 6. `ow status NAME --json` shows state, exit code, sizes and idle time without any output.
 7. Stop a job and everything it started: `ow kill NAME`. If a reply has `lingering` or a warning
    about processes left running, stop them with `ow kill NAME` once they are not needed.

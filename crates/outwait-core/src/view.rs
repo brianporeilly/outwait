@@ -27,6 +27,8 @@ pub struct Line {
     /// The line has no newline yet: the command is still writing it, the job ended without one,
     /// or a byte limit cut the read short.
     pub partial: bool,
+    /// The cursor of the record that holds the line's first byte.
+    pub start: u64,
     /// The cursor just past the record that holds the line's last byte: reading from here
     /// continues after this line (and whatever else that record held).
     pub end: u64,
@@ -363,6 +365,76 @@ fn scan(log_dir: &Path, since: u64, mut visit: impl FnMut(Item)) -> Result<u64, 
     Ok(cursor)
 }
 
+/// Whether [`walk`] goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    Continue,
+    Stop,
+}
+
+/// What [`walk`] read.
+#[derive(Debug, Default)]
+pub(crate) struct Walked {
+    /// The end of what was read.
+    pub(crate) next: u64,
+    pub(crate) omitted_bytes: u64,
+}
+
+/// Calls `visit` for each line of `streams` from `since`, unfinished ones last, until it says
+/// to stop. Its second argument is where the earliest line starts, if any, that began on
+/// another stream and isn't complete yet.
+pub(crate) fn walk(
+    log_dir: &Path,
+    since: u64,
+    streams: Streams,
+    mut visit: impl FnMut(Line, Option<u64>) -> Step,
+) -> Result<Walked, LogError> {
+    let reader = LogReader::new(log_dir);
+    let mut walked = Walked {
+        next: since,
+        omitted_bytes: 0,
+    };
+    let mut lines = Assembler::default();
+    let mut step = Step::Continue;
+    while let Some(batch) = read_batch(&reader, walked.next, SCAN_BATCH)? {
+        if batch.items.is_empty() {
+            break;
+        }
+        for item in batch.items {
+            match item {
+                Item::Record(record) => {
+                    walked.next = record.end();
+                    if !streams.includes(record.stream) {
+                        continue;
+                    }
+                    let unfinished = lines.earliest_except(record.stream);
+                    lines.push(&record, &mut |line| {
+                        if step == Step::Continue {
+                            step = visit(line, unfinished);
+                        }
+                    });
+                    if step == Step::Stop {
+                        return Ok(walked);
+                    }
+                }
+                Item::Omitted { from, to } => {
+                    walked.omitted_bytes += to - from;
+                    walked.next = to;
+                }
+            }
+        }
+        walked.next = batch.next.max(walked.next);
+    }
+    let mut rest = VecDeque::from(lines.partials());
+    while let Some(line) = rest.pop_front() {
+        let unfinished = rest.iter().map(|line| line.start).min();
+        if visit(line, unfinished) == Step::Stop {
+            break;
+        }
+    }
+    Ok(walked)
+}
+
 /// Follows a log as it grows: each [`Follower::poll`] reads what was added since the last one
 /// and emits the lines it completed.
 #[derive(Debug)]
@@ -438,7 +510,16 @@ fn read_batch(reader: &LogReader, cursor: u64, budget: usize) -> Result<Option<B
 #[derive(Debug, Default)]
 struct Assembler {
     /// Unfinished line per stream: stdout, stderr, pty.
-    pending: [Option<(Vec<u8>, u64, u64)>; 3],
+    pending: [Option<Pending>; 3],
+}
+
+/// A line without its newline so far.
+#[derive(Debug)]
+struct Pending {
+    text: Vec<u8>,
+    ts_ns: u64,
+    start: u64,
+    end: u64,
 }
 
 impl Assembler {
@@ -457,25 +538,42 @@ impl Assembler {
         };
         let mut rest = record.payload.as_slice();
         while let Some(newline) = rest.iter().position(|&b| b == b'\n') {
-            let mut text = self.pending[slot]
+            let (mut text, start) = self.pending[slot]
                 .take()
-                .map_or_else(Vec::new, |(text, ..)| text);
+                .map_or((Vec::new(), record.offset), |p| (p.text, p.start));
             text.extend_from_slice(&rest[..newline]);
             emit(Line {
                 stream: record.stream,
                 text,
                 ts_ns: record.ts_ns,
                 partial: false,
+                start,
                 end: record.end(),
             });
             rest = &rest[newline + 1..];
         }
         if !rest.is_empty() {
-            let pending = self.pending[slot].get_or_insert_with(|| (Vec::new(), 0, 0));
-            pending.0.extend_from_slice(rest);
-            pending.1 = record.ts_ns;
-            pending.2 = record.end();
+            let pending = self.pending[slot].get_or_insert_with(|| Pending {
+                text: Vec::new(),
+                ts_ns: 0,
+                start: record.offset,
+                end: 0,
+            });
+            pending.text.extend_from_slice(rest);
+            pending.ts_ns = record.ts_ns;
+            pending.end = record.end();
         }
+    }
+
+    /// Where the earliest unfinished line of the streams other than `stream` starts.
+    fn earliest_except(&self, stream: Stream) -> Option<u64> {
+        let slot = Self::slot(stream);
+        self.pending
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != slot)
+            .filter_map(|(_, pending)| pending.as_ref().map(|pending| pending.start))
+            .min()
     }
 
     /// The unfinished lines, marked partial, in timestamp order.
@@ -485,12 +583,13 @@ impl Assembler {
             .iter()
             .zip([Stream::Stdout, Stream::Stderr, Stream::Pty])
             .filter_map(|(pending, stream)| {
-                pending.as_ref().map(|(text, ts_ns, end)| Line {
+                pending.as_ref().map(|pending| Line {
                     stream,
-                    text: text.clone(),
-                    ts_ns: *ts_ns,
+                    text: pending.text.clone(),
+                    ts_ns: pending.ts_ns,
                     partial: true,
-                    end: *end,
+                    start: pending.start,
+                    end: pending.end,
                 })
             })
             .collect();
