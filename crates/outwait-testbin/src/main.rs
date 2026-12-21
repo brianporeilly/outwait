@@ -8,6 +8,9 @@
 //! | `err:TEXT` | write `TEXT` and a newline to stderr, then flush |
 //! | `sleep:MS` | sleep for `MS` milliseconds |
 //! | `exit:CODE` | exit immediately with `CODE` (0 to 255) |
+//! | `cwd:` | write the working directory and a newline to stdout |
+//! | `env:NAME` | write the value of variable `NAME` (empty if unset) and a newline to stdout |
+//! | `signal:NAME` | send itself `TERM`, `KILL`, `INT` or `HUP` |
 //!
 //! `TEXT` understands the escapes `\n`, `\r`, `\t`, `\e` (ESC, for color codes), `\\` and `\xHH`.
 //! With no `exit` step the process exits with 0. An invalid step exits with 64 (`EX_USAGE`)
@@ -17,6 +20,8 @@
 
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use rustix::process::Signal;
 use std::thread;
 use std::time::Duration;
 
@@ -29,6 +34,9 @@ enum Step {
     Err(Vec<u8>),
     Sleep(Duration),
     Exit(u8),
+    Cwd,
+    Env(String),
+    Signal(Signal),
 }
 
 fn main() -> ExitCode {
@@ -60,6 +68,19 @@ fn run(steps: &[Step]) -> io::Result<u8> {
             Step::Err(text) => write_line(&mut io::stderr().lock(), text)?,
             Step::Sleep(duration) => thread::sleep(*duration),
             Step::Exit(code) => return Ok(*code),
+            Step::Cwd => {
+                let cwd = std::env::current_dir()?;
+                write_line(&mut io::stdout().lock(), cwd.as_os_str().as_encoded_bytes())?;
+            }
+            Step::Env(name) => {
+                let value = std::env::var_os(name).unwrap_or_default();
+                write_line(&mut io::stdout().lock(), value.as_encoded_bytes())?;
+            }
+            Step::Signal(signal) => {
+                rustix::process::kill_process(rustix::process::getpid(), *signal)?;
+                // Delivery to ourselves is immediate for these signals; this is a backstop.
+                thread::sleep(Duration::from_secs(10));
+            }
         }
     }
     Ok(0)
@@ -86,6 +107,17 @@ fn parse_step(arg: &str) -> Result<Step, String> {
             .parse()
             .map(Step::Exit)
             .map_err(|_| format!("`exit:{value}` needs a code from 0 to 255")),
+        "cwd" if value.is_empty() => Ok(Step::Cwd),
+        "cwd" => Err("`cwd:` takes no value".to_owned()),
+        "env" if !value.is_empty() => Ok(Step::Env(value.to_owned())),
+        "env" => Err("`env:` needs a variable name".to_owned()),
+        "signal" => match value {
+            "TERM" => Ok(Step::Signal(Signal::TERM)),
+            "KILL" => Ok(Step::Signal(Signal::KILL)),
+            "INT" => Ok(Step::Signal(Signal::INT)),
+            "HUP" => Ok(Step::Signal(Signal::HUP)),
+            _ => Err(format!("`signal:{value}` needs TERM, KILL, INT or HUP")),
+        },
         _ => Err(format!("unknown step `{kind}`")),
     }
 }
@@ -133,6 +165,9 @@ mod tests {
             Ok(Step::Sleep(Duration::from_millis(25)))
         );
         assert_eq!(parse_step("exit:3"), Ok(Step::Exit(3)));
+        assert_eq!(parse_step("cwd:"), Ok(Step::Cwd));
+        assert_eq!(parse_step("env:HOME"), Ok(Step::Env("HOME".into())));
+        assert_eq!(parse_step("signal:TERM"), Ok(Step::Signal(Signal::TERM)));
     }
 
     #[test]
@@ -146,6 +181,9 @@ mod tests {
         assert!(parse_step("nope:1").is_err());
         assert!(parse_step("sleep:soon").is_err());
         assert!(parse_step("exit:256").is_err());
+        assert!(parse_step("cwd:x").is_err());
+        assert!(parse_step("env:").is_err());
+        assert!(parse_step("signal:USR1").is_err());
     }
 
     #[test]

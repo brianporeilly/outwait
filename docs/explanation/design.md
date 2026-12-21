@@ -51,14 +51,16 @@ caller ──> ow run ... ──re-exec + setsid──────────> 
    │          │  if --until/--wait given)               ▼
    │          ▼                                  $STATE/jobs/<id>/
    └──> ow wait/read/watch/status ── read-only ──>  meta.json  log/*.owlog  log/*.owidx
-                                                    events.jsonl  exit.json  lock
+                                                    events.jsonl  exit.json  lock  supervisor.log
 ```
 
 - **No daemon.** `ow run` starts a detached **supervisor** and returns. The
   supervisor is our own binary re-executed (`outwait __supervise <job-dir>`,
-  with `setsid` in `pre_exec`), never a bare `fork()` of the CLI process
+  which calls `setsid` as its first step), never a bare `fork()` of the CLI process
   ([ADR 0002](decisions/0002-daemonless-per-job-supervisor.md)). The supervisor owns the child's stdio, writes the log, and
-  records the exit. All state is files; readers are independent stateless
+  records the exit. `ow run` returns once the supervisor reports the command
+  running; the files and the startup handshake are in the
+  [job directory reference](../reference/job-directory.md). All state is files; readers are independent stateless
   processes, so any number of `wait`/`watch`/`read` calls can run concurrently.
 - **Process tree control.** The child is started in its own process group.
   On Linux the supervisor sets `PR_SET_CHILD_SUBREAPER`, so descendants that

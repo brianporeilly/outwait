@@ -34,8 +34,10 @@ Profiles are in `.config/nextest.toml`. `default` terminates tests that run past
 2. **Use `outwait-testbin`, not real tools.** Process tests drive the workspace's test fixture
    binary, which can emit scripted lines on stdout and stderr, `\r` progress, color codes and
    cursor escapes, invalid UTF-8, huge lines, prompts that read stdin, silence (to trigger stall),
-   a daemonizing grandchild, and any exit code or signal. Tests don't depend on `docker`, `cargo`
-   or other machine tools.
+   a daemonizing grandchild, and any exit code or signal. Tests don't depend on `docker`, `cargo`,
+   `sh` or other machine tools. Tests in any crate get the binary's path from
+   `outwait_testbin::path()` (a dev-dependency); its own steps are documented in
+   `crates/outwait-testbin/src/main.rs`, and new steps are added there as tests need them.
 3. **Isolated state.** Every test that creates jobs uses its own `tempfile::TempDir` as
    `OUTWAIT_DIR`. Tests never touch the real state directory or the home directory.
 4. **Clean up processes.** Tests kill every job they start, including on failure (use a guard
