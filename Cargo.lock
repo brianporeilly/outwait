@@ -413,6 +413,7 @@ dependencies = [
  "insta",
  "outwait-core",
  "outwait-testbin",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -427,6 +428,7 @@ version = "0.0.0"
 dependencies = [
  "outwait-testbin",
  "proptest",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -564,6 +566,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
 dependencies = [
  "rand_core",
+]
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]

@@ -1,28 +1,18 @@
 //! The job report shared by `status`, `wait` and `run --wait`: JSON and human forms.
 
 use std::io::{self, Write};
+use std::time::Duration;
 
 use outwait_core::job::{ErrorInfo, Event, JobDir, JobState, Lingering};
 use outwait_core::log::Stream;
 use outwait_core::view::{self, Line, Streams};
+use outwait_core::wait::{Fired, Outcome};
 use serde::Serialize;
 
 use crate::Failure;
 use crate::display::{MAX_LINE_CHARS, Render};
 use crate::exit;
 use crate::units::{format_duration, format_size};
-
-/// Why a wait ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Fired {
-    /// The command exited (or never started).
-    Exit,
-    /// `--timeout` passed first.
-    Timeout,
-    /// The supervisor died without recording an exit.
-    Lost,
-}
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Report {
@@ -39,7 +29,16 @@ pub(crate) struct Report {
         clippy::option_option,
         reason = "absent outside `wait`, `null` for no timeout"
     )]
-    pub(crate) timeout_s: Option<Option<f64>>,
+    timeout_s: Option<Option<f64>>,
+    /// `wait` only: the line that matched `--until` or `--fail-on`.
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    matched: Option<JsonMatch>,
+    /// `wait` only, after a stall: the last line looks like a prompt waiting for input.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    likely_prompt: Option<bool>,
+    /// `wait` only: the `--stall` duration, for the human form.
+    #[serde(skip)]
+    stall_s: Option<f64>,
     state: &'static str,
     draining: bool,
     pid: Option<u32>,
@@ -75,6 +74,14 @@ pub(crate) struct JsonLine {
     text: String,
     ts_s: f64,
     partial: bool,
+}
+
+/// A line that matched, in JSON: the line and the cursor just after it.
+#[derive(Debug, Serialize)]
+pub(crate) struct JsonMatch {
+    #[serde(flatten)]
+    line: JsonLine,
+    cursor: u64,
 }
 
 impl JsonLine {
@@ -160,6 +167,9 @@ impl Report {
             cwd: meta.cwd.clone(),
             fired,
             timeout_s: None,
+            matched: None,
+            likely_prompt: None,
+            stall_s: None,
             state: state_name,
             draining,
             pid: started.map(|(_, pid)| pid),
@@ -235,13 +245,33 @@ impl Report {
         warnings
     }
 
-    /// The exit code of `wait` and `run --wait` ([ADR 0012]).
+    /// Adds what only a wait knows: the timeout and stall it used and how it ended.
+    pub(crate) fn set_wait(
+        &mut self,
+        outcome: &Outcome,
+        timeout: Option<Duration>,
+        stall: Option<Duration>,
+    ) {
+        self.timeout_s = Some(timeout.map(|timeout| timeout.as_secs_f64()));
+        self.stall_s = stall.map(|stall| stall.as_secs_f64());
+        self.matched = outcome.matched.as_ref().map(|line| JsonMatch {
+            line: JsonLine::new(line, &Render::JSON),
+            cursor: line.end,
+        });
+        if outcome.fired == Fired::Stall {
+            self.likely_prompt = Some(outcome.likely_prompt);
+        }
+    }
+
+    /// The exit code of `wait` and `run --wait` ([ADR 0012], [ADR 0013]).
     ///
     /// [ADR 0012]: https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0012-cli-exit-codes.md
+    /// [ADR 0013]: https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0013-exit-codes-for-wait-conditions.md
     pub(crate) fn wait_exit_code(&self) -> u8 {
         match self.fired {
-            Some(Fired::Timeout) => exit::TIMEOUT,
-            Some(Fired::Lost) | None => exit::FAILURE,
+            Some(Fired::Match) => exit::SUCCESS,
+            Some(Fired::FailMatch) => exit::FAIL_MATCH,
+            Some(Fired::Timeout | Fired::Stall) => exit::TIMEOUT,
             Some(Fired::Exit) => match (&self.error, self.signal, self.exit_code) {
                 (Some(error), _, _) if error.code == "spawn_failed" => exit::NOT_STARTED,
                 (None, Some(signal), _) => exit::signal(signal),
@@ -249,6 +279,8 @@ impl Report {
                 // Another error ended the job, or the exit is unknown.
                 _ => exit::FAILURE,
             },
+            // Lost, no wait, or a `Fired` added later.
+            _ => exit::FAILURE,
         }
     }
 
@@ -323,12 +355,31 @@ impl Report {
         if self.draining {
             line.push_str("; still draining");
         }
-        if self.fired == Some(Fired::Timeout) {
-            let waited = self
-                .timeout_s
-                .flatten()
-                .map_or_else(String::new, |s| format!(" after {}", format_duration(s)));
-            line = format!("timed out waiting{waited}: {line}");
+        let matched = || {
+            self.matched
+                .as_ref()
+                .map_or_else(String::new, |m| format!(" `{}`", m.line.text))
+        };
+        match self.fired {
+            Some(Fired::Timeout) => {
+                let waited = self
+                    .timeout_s
+                    .flatten()
+                    .map_or_else(String::new, |s| format!(" after {}", format_duration(s)));
+                line = format!("timed out waiting{waited}: {line}");
+            }
+            Some(Fired::Stall) => {
+                let quiet = self
+                    .stall_s
+                    .map_or_else(String::new, |s| format!(" for {}", format_duration(s)));
+                line = format!("no output{quiet}: {line}");
+                if self.likely_prompt == Some(true) {
+                    line.push_str("; it looks like it is waiting for input");
+                }
+            }
+            Some(Fired::Match) => line = format!("matched{}: {line}", matched()),
+            Some(Fired::FailMatch) => line = format!("failure matched{}: {line}", matched()),
+            _ => {}
         }
         line
     }

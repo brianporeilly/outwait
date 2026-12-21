@@ -2,7 +2,7 @@
 source: crates/outwait/tests/cli.rs
 expression: stdout
 ---
-Start a command in the background and print its job id
+Start a command in the background and print its job id, or wait on it
 
 Usage: outwait run [OPTIONS] <COMMAND>...
 
@@ -15,7 +15,10 @@ Options:
       --cwd <DIR>                Working directory for the command (default: the current one)
       --reap[=<GRACE>]           Stop processes the command leaves behind, GRACE after it exits (default 5s)
       --max-log <SIZE>           Size cap of the output log (for example 256M); the start and the newest output are kept
-      --wait                     Wait for the command to exit and report as `outwait wait` does
+      --wait                     Wait for the command to exit and report as `outwait wait` does (`--until`, `--fail-on` and `--stall` wait too)
+      --until <REGEX>            Stop waiting when a line of output matches this regular expression (exits with 0)
+      --fail-on <REGEX>          Stop waiting when a line of output matches this regular expression, as a failure (exits with 1). Checked before `--until`
+      --stall <DURATION>         Stop waiting when the job has written nothing for this long (exits with 124)
       --timeout <DURATION|none>  Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
       --tail <N>                 How many of the last lines of output to include [default: 10]
       --json                     Print one JSON object

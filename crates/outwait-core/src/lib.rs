@@ -1,8 +1,8 @@
 //! Core library for outwait.
 //!
 //! This crate holds everything that isn't command-line parsing: the [job directory](job), the
-//! framed output [log], the per-job [supervisor], the [normalized](normalize) view of output, and later the wait
-//! conditions. See
+//! framed output [log], the per-job [supervisor], the [normalized](normalize) view of output, and
+//! [waiting](wait) on conditions. See
 //! the [design](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/design.md).
 //!
 //! The library never prints. It writes to the writers it is given, so the binaries decide what
@@ -24,3 +24,4 @@ pub mod log;
 pub mod normalize;
 pub mod supervisor;
 pub mod view;
+pub mod wait;

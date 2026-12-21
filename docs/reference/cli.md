@@ -6,8 +6,10 @@ crate (`crates/outwait/src`).
 
 ```text
 ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--reap[=GRACE]] [--max-log SIZE]
-          [--wait [--timeout DURATION|none] [--tail N]] [--json] [--] COMMAND [ARGS]...
-ow wait   ID [--timeout DURATION|none] [--tail N] [--json]
+          [--wait] [--until REGEX] [--fail-on REGEX] [--stall DURATION]
+          [--timeout DURATION|none] [--tail N] [--json] [--] COMMAND [ARGS]...
+ow wait   ID [--until REGEX] [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none]
+          [--since CURSOR] [--tail N] [--json]
 ow status ID [--json]
 ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
           [--max-bytes SIZE] [--raw | [--color auto|always|never] [--max-line N]]
@@ -15,8 +17,8 @@ ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
 ow kill   ID [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
 ```
 
-Planned and not implemented yet: `watch`, `ls`, `gc`, `rerun`, `send`, wait conditions
-(`--until`, `--fail-on`, `--stall`, `--probe`), `--io` modes and `--on-event`. See the [design](../explanation/design.md).
+Planned and not implemented yet: `watch`, `ls`, `gc`, `rerun`, `send`, `wait --probe`, `--io`
+modes and `--on-event`. See the [design](../explanation/design.md).
 
 ## Common rules
 
@@ -39,19 +41,21 @@ Planned and not implemented yet: `watch`, `ls`, `gc`, `rerun`, `send`, wait cond
 
 ## Exit codes
 
-From [ADR 0012](../explanation/decisions/0012-cli-exit-codes.md):
+From [ADR 0012](../explanation/decisions/0012-cli-exit-codes.md) and
+[ADR 0013](../explanation/decisions/0013-exit-codes-for-wait-conditions.md). "A wait" is `wait`,
+or `run` with `--wait` or a condition:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success. For `wait` and `run --wait`: the command exited with 0. |
-| N | `wait` and `run --wait`: the command's own exit code N. |
-| 1 | `kill`: processes of the job were still running after `SIGKILL`. |
-| 124 | `wait` and `run --wait`: `--timeout` passed. The job keeps running. |
+| 0 | Success. For a wait: the command exited with 0, or a line matched `--until`. |
+| N | A wait: the command's own exit code N. |
+| 1 | A wait: a line matched `--fail-on`. `kill`: processes were still running after `SIGKILL`. |
+| 124 | A wait: `--timeout` passed, or `--stall` found no output. The job keeps running. |
 | 125 | outwait failed: usage error, unknown job, I/O error, or the job is `lost`. |
 | 127 | The command could not start. |
 | 128+N | The command was ended by signal N (137 for `SIGKILL`, 143 for `SIGTERM`). |
 
-`run` without `--wait`, `status` and `read` exit with 0 whenever they work, whatever the job's
+`run` without a wait, `status` and `read` exit with 0 whenever they work, whatever the job's
 state.
 
 ## `ow run`
@@ -67,7 +71,8 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--reap[=GRACE]` | `GRACE` (default `5s`) after the command exits, stop the processes it left behind: `SIGTERM`, then `SIGKILL` 5 s later. Needs `=` for the value. |
 | `--max-log SIZE` | Cap the output log. The start and the newest output are kept; the middle is dropped and counted in `omitted_bytes`. |
 | `--wait` | Wait for the command to exit and report as `ow wait` does, with the same exit code. |
-| `--timeout`, `--tail` | As for `ow wait`; refused without `--wait`. |
+| `--until`, `--fail-on`, `--stall` | As for `ow wait`; each makes `run` wait. |
+| `--timeout`, `--tail` | As for `ow wait`; refused unless `run` waits. |
 
 Human output: the job id on stdout, and a hint on stderr. JSON:
 
@@ -75,15 +80,59 @@ Human output: the job id on stdout, and a hint on stderr. JSON:
 {"v":1,"id":"build-1","pid":41207,"state":"running","dir":"/home/me/.local/state/outwait/jobs/build-1"}
 ```
 
-With `--wait`, the output is `ow wait`'s instead. A command that can't start is still a job: its
+When it waits, the output is `ow wait`'s instead. A command that can't start is still a job: its
 `exit.json` holds the error, and `run` exits with 127.
 
 ## `ow wait`
 
-Waits until the job's command exits (`fired: "exit"`), the timeout passes (`fired: "timeout"`)
-or the job is found `lost` (`fired: "lost"`), then reports. It returns at once for a job that has
-already exited. A job that exits while waiting is given up to a second to finish draining, so the
-report usually doesn't say "still draining" for output that was about to close.
+Waits until one of these holds, then reports. `fired` says which; when several hold at the same
+check, the first in this list wins:
+
+| `fired` | When | Exit code |
+| --- | --- | --- |
+| `fail_match` | A line matches `--fail-on REGEX`. | 1 |
+| `match` | A line matches `--until REGEX`. | 0 |
+| `exit` | The command exited, or couldn't start. | its code, 128+N, or 127 |
+| `lost` | The supervisor died without recording an exit. | 125 |
+| `stall` | `--stall DURATION` passed without new output. | 124 |
+| `timeout` | `--timeout` passed (9 minutes by default). | 124 |
+
+It returns at once for a job that has already exited, or whose output already matches. A job that
+exits while waiting is given up to a second to finish draining, so the report usually doesn't say
+"still draining" for output that was about to close.
+
+### Matching
+
+- Patterns are [Rust regular expressions](https://docs.rs/regex/latest/regex/#syntax), matched
+  anywhere in a line unless anchored with `^` or `$`. `(?i)` makes one case-insensitive.
+- Lines are matched as `read` shows them: [normalized](#normalized-view), without color, and not
+  cut. So `--until '^Listening'` matches a line printed in color.
+- Both streams are matched. A line still being written (no newline yet) can match, so a prompt
+  like `Proceed?` (with no newline after it) is found; the match has `"partial": true`.
+- Matching starts at `--since CURSOR` (default 0, the start of the log), so a line printed before
+  `wait` started is found. The report's `match.cursor` is just after the matching line: pass it as
+  `--since` to wait for the next match.
+
+The JSON report has `match` for `match` and `fail_match`:
+
+```json
+"match": {"stream": "out", "text": "Listening on :8080", "ts_s": 2.31, "partial": false, "cursor": 912}
+```
+
+Human output names the line in the outcome and the next cursor on stderr:
+
+```text
+matched `Listening on :8080`: server-1 is running after 2.3s
+note: `ow wait server-1 --since 912` waits on what comes after this line
+```
+
+### Stall
+
+`--stall DURATION` ends the wait when the job has written nothing for that long since the wait
+began (or since its last output during the wait). The report then has `likely_prompt`: true when
+the last line, still without a newline, looks like a question waiting for input (it ends with `?`,
+`:` or `>`, or asks for a password, a passphrase or yes/no). Human output adds "it looks like it
+is waiting for input".
 
 ### Timeout
 
@@ -245,7 +294,9 @@ The JSON reply of `status`, `wait` and `run --wait`:
 
 | Field | Meaning |
 | --- | --- |
-| `fired` | `wait` only: `exit`, `timeout` or `lost`. |
+| `fired` | `wait` only: `fail_match`, `match`, `exit`, `lost`, `stall` or `timeout`. |
+| `match` | `wait` only, for `match` and `fail_match`: the line and the cursor after it ([matching](#matching)). |
+| `likely_prompt` | `wait` only, for `stall`: the last line looks like a prompt ([stall](#stall)). |
 | `timeout_s` | `wait` only: the timeout used, in seconds; `null` for `--timeout none`. |
 | `state` | `starting`, `running`, `exited` or `lost` ([job directory](job-directory.md#job-state)). |
 | `draining` | The command exited but output is still open or processes are left. |

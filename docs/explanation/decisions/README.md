@@ -18,3 +18,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0010](0010-output-log-format-v1.md) | Output log format, version 1 | Accepted |
 | [0011](0011-a-job-ends-twice.md) | A job ends twice: when its command exits, and when it is drained | Accepted |
 | [0012](0012-cli-exit-codes.md) | CLI exit codes follow `timeout(1)` | Accepted |
+| [0013](0013-exit-codes-for-wait-conditions.md) | Exit codes for wait conditions | Accepted |

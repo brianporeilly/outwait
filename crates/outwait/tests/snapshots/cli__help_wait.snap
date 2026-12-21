@@ -2,9 +2,9 @@
 source: crates/outwait/tests/cli.rs
 expression: stdout
 ---
-Wait until a job's command exits, then report how it ended.
+Wait until a job's command exits, or a condition holds, then report.
 
-Gives up after 9 minutes unless `--timeout` says otherwise (`--timeout none`: no limit). Exits with the command's exit code, 128+N if signal N ended it, 127 if it couldn't start, 124 on timeout and 125 if outwait failed.
+Ends at the first of: a line matching `--fail-on`, a line matching `--until`, the command's exit, `--stall` without output, and `--timeout` (9 minutes unless set; `none`: no limit). Lines are matched as `read` shows them, without color, from `--since` on. Exits with the command's exit code (128+N if signal N ended it, 127 if it couldn't start), 0 for `--until`, 1 for `--fail-on`, 124 for a stall or timeout and 125 if outwait failed.
 
 Usage: outwait wait [OPTIONS] <ID>
 
@@ -13,6 +13,15 @@ Arguments:
           Job id, or a name for that name's latest job
 
 Options:
+      --until <REGEX>
+          Stop waiting when a line of output matches this regular expression (exits with 0)
+
+      --fail-on <REGEX>
+          Stop waiting when a line of output matches this regular expression, as a failure (exits with 1). Checked before `--until`
+
+      --stall <DURATION>
+          Stop waiting when the job has written nothing for this long (exits with 124)
+
       --timeout <DURATION|none>
           Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
 
@@ -20,6 +29,11 @@ Options:
           How many of the last lines of output to include
           
           [default: 10]
+
+      --since <CURSOR>
+          Match output from this cursor on (from an earlier `wait`, `read` or `status`)
+          
+          [default: 0]
 
       --json
           Print one JSON object

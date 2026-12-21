@@ -180,8 +180,9 @@ A wait ends on the first of these (reported as `fired`), in priority order:
 1. `fail_match` — `--fail-on RE` matched
 2. `match` — `--until RE` matched
 3. `exit` — process exited (always armed unless `--no-exit`)
-4. `stall` — no output for `--stall DUR`
-5. `timeout` — `--timeout DUR` elapsed (**means "stopped waiting", not failure**)
+4. `lost` — the supervisor died without recording an exit
+5. `stall` — no new output for `--stall DUR` during the wait
+6. `timeout` — `--timeout DUR` elapsed (**means "stopped waiting", not failure**)
 
 Plus `--probe 'cmd' --probe-every DUR` (ends with `fired: probe` when the
 command exits 0) as the single escape hatch for state conditions (port open,
@@ -271,7 +272,7 @@ compatible; removing or changing a field bumps `v`.
   "elapsed_s": 312.4, "idle_s": 0.8,
   "bytes": {"out": 48211, "err": 912},
   "lines": {"out": 1204, "err": 17},
-  "match": {"line": 1188, "stream": "out", "ts_s": 301.2, "text": "...", "context": ["..."]},
+  "match": {"stream": "out", "text": "...", "ts_s": 301.2, "partial": false, "cursor": 48200},
   "cursor": 49123,
   "tail": ["...last N normalized lines..."],
   "omitted_lines": 1180,
@@ -311,10 +312,11 @@ compatible; removing or changing a field bumps `v`.
    flock, subreaper, process-group kill. (Done for `pipes`.)
 3. Reader: normalization (CR collapse, escape classes), index, `read`/`status`.
    (Done, except the index.)
-4. `wait`/`watch` with conditions, cursors, inotify follow. (`wait` for exit
-   and timeout done, by polling.)
-5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait` and
-   events.jsonl done.)
+4. `wait`/`watch` with conditions, cursors, inotify follow. (`wait` with
+   `--until`, `--fail-on`, `--stall`, `--timeout` and `--since` done, by
+   polling.)
+5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait`,
+   `run --until` and events.jsonl done.)
 6. `ls`, `gc`, `rerun`, `send`.
 7. MCP wrapper + harness snippets.
 

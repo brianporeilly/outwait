@@ -16,6 +16,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use outwait_core::job::JobError;
 use outwait_core::log::LogError;
 use outwait_core::supervisor;
+use outwait_core::wait::WaitError;
 use tracing_subscriber::EnvFilter;
 
 use cmd::kill::KillArgs;
@@ -27,13 +28,16 @@ use cmd::wait::WaitArgs;
 /// Environment variable that controls diagnostic logging (same syntax as `RUST_LOG`).
 const LOG_ENV: &str = "OUTWAIT_LOG";
 
-/// Exit codes ([ADR 0012](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0012-cli-exit-codes.md)).
+/// Exit codes ([ADR 0012](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0012-cli-exit-codes.md),
+/// [ADR 0013](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0013-exit-codes-for-wait-conditions.md)).
 pub(crate) mod exit {
-    /// Success (and a job that exited with 0, for `wait`).
+    /// Success (and, for `wait`, a job that exited with 0 or a line that matched `--until`).
     pub(crate) const SUCCESS: u8 = 0;
     /// `kill`: some processes survived `SIGKILL`.
     pub(crate) const REMAINING: u8 = 1;
-    /// `wait`: the timeout passed first.
+    /// `wait`: a line matched `--fail-on`.
+    pub(crate) const FAIL_MATCH: u8 = 1;
+    /// `wait`: the timeout passed, or `--stall` found the job quiet.
     pub(crate) const TIMEOUT: u8 = 124;
     /// outwait itself failed, including usage errors and lost jobs.
     pub(crate) const FAILURE: u8 = 125;
@@ -91,6 +95,17 @@ impl From<JobError> for Failure {
             message: error.to_string(),
             exit,
             id,
+        }
+    }
+}
+
+impl From<WaitError> for Failure {
+    fn from(error: WaitError) -> Self {
+        match error {
+            WaitError::Job(error) => error.into(),
+            WaitError::Log(error) => error.into(),
+            // `WaitError` is non-exhaustive.
+            other => io::Error::other(other).into(),
         }
     }
 }

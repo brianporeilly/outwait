@@ -344,6 +344,172 @@ fn wait_timeout_notes_how_to_continue() {
     assert!(!err.contains("the default"), "{err}");
 }
 
+// ---- wait conditions ----
+
+#[test]
+fn wait_until_a_line_matches() {
+    let state = State::new();
+    let id = state.run(
+        "server",
+        &[],
+        &[
+            "out:starting",
+            r"out:\e[32mListening\e[0m on :8080",
+            "sleep:60000",
+        ],
+    );
+    // Lines are matched without their colors.
+    let (reply, code) = state.json(&["wait", &id, "--until", "^Listening on"]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["fired"], "match");
+    assert_eq!(reply["state"], "running");
+    assert_eq!(reply["match"]["text"], "Listening on :8080");
+    assert_eq!(reply["match"]["stream"], "out");
+    assert_eq!(reply["match"]["partial"], false);
+
+    // From the cursor after the match, it doesn't match again.
+    let cursor = reply["match"]["cursor"].as_u64().unwrap().to_string();
+    let (reply, code) = state.json(&[
+        "wait",
+        &id,
+        "--until",
+        "Listening",
+        "--since",
+        &cursor,
+        "--timeout",
+        "200ms",
+    ]);
+    assert_eq!(code, 124, "{reply}");
+    assert_eq!(reply["fired"], "timeout");
+    assert!(reply.get("match").is_none(), "{reply}");
+
+    // Human form: the outcome names the line, and a note says how to continue.
+    let output = state
+        .ow()
+        .args(["wait", &id, "--until", "Listening"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let out = stdout(&output);
+    assert!(
+        out.contains(&format!(
+            "matched `Listening on :8080`: {id} is running after "
+        )),
+        "{out}"
+    );
+    assert!(
+        stderr(&output).contains(&format!("`ow wait {id} --since {cursor}`")),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn wait_fail_on_is_checked_first_and_exits_with_1() {
+    let state = State::new();
+    let id = state.run(
+        "build",
+        &[],
+        &["err:error: ready but broken", "sleep:60000"],
+    );
+    let (reply, code) = state.json(&["wait", &id, "--until", "ready", "--fail-on", "^error"]);
+    assert_eq!(code, 1, "{reply}");
+    assert_eq!(reply["fired"], "fail_match");
+    assert_eq!(reply["match"]["stream"], "err");
+    assert_eq!(reply["match"]["text"], "error: ready but broken");
+}
+
+#[test]
+fn wait_match_wins_over_exit_and_exit_passes_through_without_one() {
+    let state = State::new();
+    let id = state.run("done", &[], &["out:all done", "exit:3"]);
+    let (reply, code) = state.json(&["wait", &id, "--until", "done"]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["fired"], "match");
+    let (reply, code) = state.json(&["wait", &id, "--until", "nothing like this"]);
+    assert_eq!(code, 3, "{reply}");
+    assert_eq!(reply["fired"], "exit");
+}
+
+#[test]
+fn wait_matches_a_line_still_being_written() {
+    let state = State::new();
+    let id = state.run("ask", &[], &["write:Proceed? ", "sleep:60000"]);
+    let (reply, code) = state.json(&["wait", &id, "--until", r"Proceed\?"]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["match"]["text"], "Proceed? ");
+    assert_eq!(reply["match"]["partial"], true);
+}
+
+#[test]
+fn wait_stall_flags_a_likely_prompt() {
+    let state = State::new();
+    let id = state.run(
+        "prompt",
+        &[],
+        &["out:connecting", "write:Password: ", "sleep:60000"],
+    );
+    let (reply, code) = state.json(&["wait", &id, "--stall", "300ms"]);
+    assert_eq!(code, 124, "{reply}");
+    assert_eq!(reply["fired"], "stall");
+    assert_eq!(reply["likely_prompt"], true);
+    assert_eq!(reply["state"], "running");
+
+    let output = state
+        .ow()
+        .args(["wait", &id, "--stall", "300ms"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(124));
+    let out = stdout(&output);
+    assert!(out.contains("no output for 0.3s: "), "{out}");
+    assert!(
+        out.contains("it looks like it is waiting for input"),
+        "{out}"
+    );
+
+    let quiet = state.run("quiet", &[], &["out:working", "sleep:60000"]);
+    let (reply, _) = state.json(&["wait", &quiet, "--stall", "200ms"]);
+    assert_eq!(reply["fired"], "stall");
+    assert_eq!(reply["likely_prompt"], false);
+}
+
+#[test]
+fn run_waits_when_given_a_condition() {
+    let state = State::new();
+    let output = state
+        .ow()
+        .args([
+            "run",
+            "--json",
+            "--until",
+            "^ready",
+            "--timeout",
+            "30s",
+            "--",
+        ])
+        .arg(outwait_testbin::path())
+        .args(["out:ready", "sleep:60000"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["fired"], "match");
+    assert_eq!(reply["state"], "running");
+}
+
+#[test]
+fn an_invalid_regex_is_a_usage_error() {
+    let state = State::new();
+    let id = state.run("re", &[], &["out:x"]);
+    let output = state
+        .ow()
+        .args(["wait", &id, "--until", "("])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(125));
+    assert!(stderr(&output).contains("--until"), "{output:?}");
+}
+
 #[test]
 fn wait_reports_a_signal_as_128_plus_n() {
     let state = State::new();

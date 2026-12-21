@@ -13,10 +13,13 @@ use super::wait::{WaitOptions, wait_and_report};
 use crate::Failure;
 use crate::units::{parse_duration, parse_size};
 
-/// Start a command in the background and print its job id.
+/// Start a command in the background and print its job id, or wait on it.
 #[derive(Debug, Args)]
 #[command(group(
-    clap::ArgGroup::new("wait_options").args(["timeout", "tail"]).multiple(true).requires("wait")
+    clap::ArgGroup::new("waiting").args(["wait", "until", "fail_on", "stall"]).multiple(true)
+))]
+#[command(group(
+    clap::ArgGroup::new("wait_options").args(["timeout", "tail"]).multiple(true).requires("waiting")
 ))]
 pub(crate) struct RunArgs {
     /// Name the job; its id becomes NAME-1, NAME-2, ...
@@ -41,7 +44,8 @@ pub(crate) struct RunArgs {
     /// Size cap of the output log (for example 256M); the start and the newest output are kept.
     #[arg(long, value_name = "SIZE", value_parser = parse_size)]
     max_log: Option<u64>,
-    /// Wait for the command to exit and report as `outwait wait` does.
+    /// Wait for the command to exit and report as `outwait wait` does (`--until`, `--fail-on`
+    /// and `--stall` wait too).
     #[arg(long)]
     wait: bool,
     #[command(flatten)]
@@ -87,18 +91,19 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
             max_log,
         };
     }
+    let waits = args.wait || args.wait_options.has_condition();
     let program = std::env::current_exe()?;
     let started = match job::start(&state, &spec, &program) {
         Ok(started) => started,
         // The job exists and records the failure; `--wait` reports it like any other exit.
-        Err(JobError::Spawn { id, .. }) if args.wait => {
+        Err(JobError::Spawn { id, .. }) if waits => {
             let dir = job::find(&state, &id)?;
-            return wait_and_report(&dir, &args.wait_options, args.json);
+            return wait_and_report(&dir, &args.wait_options, 0, args.json);
         }
         Err(error) => return Err(error.into()),
     };
-    if args.wait {
-        return wait_and_report(&started.dir, &args.wait_options, args.json);
+    if waits {
+        return wait_and_report(&started.dir, &args.wait_options, 0, args.json);
     }
     let mut out = std::io::stdout().lock();
     if args.json {

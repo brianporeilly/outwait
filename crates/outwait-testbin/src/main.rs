@@ -6,6 +6,7 @@
 //! | --- | --- |
 //! | `out:TEXT` | write `TEXT` and a newline to stdout, then flush |
 //! | `err:TEXT` | write `TEXT` and a newline to stderr, then flush |
+//! | `write:TEXT` | write `TEXT` to stdout without a newline (a prompt), then flush |
 //! | `sleep:MS` | sleep for `MS` milliseconds |
 //! | `exit:CODE` | exit immediately with `CODE` (0 to 255) |
 //! | `cwd:` | write the working directory and a newline to stdout |
@@ -38,6 +39,7 @@ const EXIT_USAGE: u8 = 64;
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Out(Vec<u8>),
+    Write(Vec<u8>),
     Err(Vec<u8>),
     Sleep(Duration),
     Exit(u8),
@@ -76,6 +78,11 @@ fn run(steps: &[Step]) -> io::Result<u8> {
     for step in steps {
         match step {
             Step::Out(text) => write_line(&mut io::stdout().lock(), text)?,
+            Step::Write(text) => {
+                let mut out = io::stdout().lock();
+                out.write_all(text)?;
+                out.flush()?;
+            }
             Step::Err(text) => write_line(&mut io::stderr().lock(), text)?,
             Step::Sleep(duration) => thread::sleep(*duration),
             Step::Exit(code) => return Ok(*code),
@@ -142,6 +149,7 @@ fn parse_step(arg: &str) -> Result<Step, String> {
         .ok_or_else(|| format!("step `{arg}` has no `:`"))?;
     match kind {
         "out" => Ok(Step::Out(unescape(value)?)),
+        "write" => Ok(Step::Write(unescape(value)?)),
         "err" => Ok(Step::Err(unescape(value)?)),
         "sleep" => value
             .parse()
@@ -223,6 +231,7 @@ mod tests {
     #[test]
     fn parses_each_step() {
         assert_eq!(parse_step("out:hi"), Ok(Step::Out(b"hi".to_vec())));
+        assert_eq!(parse_step("write:a? "), Ok(Step::Write(b"a? ".to_vec())));
         assert_eq!(parse_step("err:"), Ok(Step::Err(Vec::new())));
         assert_eq!(
             parse_step("sleep:25"),

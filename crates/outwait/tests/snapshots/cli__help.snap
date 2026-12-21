@@ -7,8 +7,8 @@ Run long commands in the background; read, search, wait on and kill them from a 
 Usage: outwait [COMMAND]
 
 Commands:
-  run     Start a command in the background and print its job id
-  wait    Wait until a job's command exits, then report how it ended
+  run     Start a command in the background and print its job id, or wait on it
+  wait    Wait until a job's command exits, or a condition holds, then report
   status  Report a job's state, exit, sizes and timings, without its output
   read    Print a job's output, as a terminal would show it
   kill    Stop every process of a job: the command, or what it left behind after exiting
