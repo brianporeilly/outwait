@@ -10,13 +10,13 @@ Arguments:
   <COMMAND>...  The command and its arguments
 
 Options:
-      --name <NAME>         Name the job; its id becomes NAME-1, NAME-2, ...
-      --env <KEY=VALUE>     Set a variable for the command (repeatable)
-      --cwd <DIR>           Working directory for the command (default: the current one)
-      --reap[=<GRACE>]      Stop processes the command leaves behind, GRACE after it exits (default 5s)
-      --max-log <SIZE>      Size cap of the output log (for example 256M); the start and the newest output are kept
-      --wait                Wait for the command to exit and report as `outwait wait` does
-      --timeout <DURATION>  Stop waiting after this long (for example 30s, 10m); exits with 124 if it passes
-      --tail <N>            How many of the last lines of output to include [default: 10]
-      --json                Print one JSON object
-  -h, --help                Print help
+      --name <NAME>              Name the job; its id becomes NAME-1, NAME-2, ...
+      --env <KEY=VALUE>          Set a variable for the command (repeatable)
+      --cwd <DIR>                Working directory for the command (default: the current one)
+      --reap[=<GRACE>]           Stop processes the command leaves behind, GRACE after it exits (default 5s)
+      --max-log <SIZE>           Size cap of the output log (for example 256M); the start and the newest output are kept
+      --wait                     Wait for the command to exit and report as `outwait wait` does
+      --timeout <DURATION|none>  Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
+      --tail <N>                 How many of the last lines of output to include [default: 10]
+      --json                     Print one JSON object
+  -h, --help                     Print help
