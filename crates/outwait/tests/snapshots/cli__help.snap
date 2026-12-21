@@ -13,6 +13,8 @@ Commands:
   read    Print a job's output, as a terminal would show it
   watch   Follow a job's output as it is written, until the job is over
   kill    Stop every process of a job: the command, or what it left behind after exiting
+  ls      List jobs, newest first
+  gc      Remove old finished jobs and their logs
   help    Print this message or the help of the given subcommand(s)
 
 Options:

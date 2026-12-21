@@ -1,0 +1,29 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Remove old finished jobs and their logs.
+
+Removes jobs that are over (exited and drained, or lost) and ended at least `--older-than` ago, except the `--keep` newest of each name. Running and draining jobs are never removed.
+
+Usage: outwait gc [OPTIONS]
+
+Options:
+      --older-than <DURATION>
+          Remove jobs that ended at least this long ago
+          
+          [default: 7d]
+
+      --keep <N>
+          Keep the N newest finished jobs of each name, however old (jobs without a name count as one name)
+          
+          [default: 1]
+
+  -n, --dry-run
+          Show what would be removed, without removing anything
+
+      --json
+          Print one JSON object
+
+  -h, --help
+          Print help (see a summary with '-h')

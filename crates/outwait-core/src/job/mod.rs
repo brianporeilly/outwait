@@ -10,6 +10,7 @@ pub(crate) mod fsutil;
 mod ids;
 mod kill;
 mod records;
+mod store;
 pub(crate) mod tree;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub use records::{
     ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION, KillRequest,
     Lingering, Meta,
 };
+pub use store::{GcOptions, GcReport, Removed, Usage, gc, list};
 
 use crate::log::{LogError, WriterOptions};
 

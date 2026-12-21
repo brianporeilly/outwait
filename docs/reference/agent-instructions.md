@@ -32,6 +32,7 @@ nothing is lost if a tool call times out.
 6. `ow status NAME --json` shows state, exit code, sizes and idle time without any output.
 7. Stop a job and everything it started: `ow kill NAME`. If a reply has `lingering` or a warning
    about processes left running, stop them with `ow kill NAME` once they are not needed.
+8. `ow ls --here` lists the jobs started in this project, newest first, to find an earlier one.
 ````
 
 ## Why each rule is there

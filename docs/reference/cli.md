@@ -17,9 +17,11 @@ ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
 ow watch  ID [--grep REGEX] [--stream out|err|both] [--since CURSOR] [--timeout DURATION]
           [--raw | [--color auto|always|never] [--max-line N]] [--ts …] [--json]
 ow kill   ID [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
+ow ls     [--here] [--name NAME] [--state STATE,…] [--limit N | --all] [--json]
+ow gc     [--older-than DURATION] [--keep N] [--dry-run] [--json]
 ```
 
-Planned and not implemented yet: `ls`, `gc`, `rerun`, `send`, `wait --probe`, `--io`
+Planned and not implemented yet: `rerun`, `send`, `wait --probe`, `--io`
 modes and `--on-event`. See the [design](../explanation/design.md).
 
 ## Common rules
@@ -27,8 +29,8 @@ modes and `--on-event`. See the [design](../explanation/design.md).
 - **`ID`** is a job id (`build-3`, `k7m2q9`) or a job name, which means that name's newest job.
   Jobs live in the state directory described in the [job directory reference](job-directory.md)
   (`$OUTWAIT_DIR` overrides it).
-- **Durations** are a number with `ms`, `s`, `m` or `h` (`500ms`, `30s`, `1.5m`); a bare number
-  is seconds.
+- **Durations** are a number with `ms`, `s`, `m`, `h` or `d` (`500ms`, `30s`, `1.5m`, `7d`); a
+  bare number is seconds.
 - **Sizes** are a number with `K`, `M` or `G` (binary: `K` = 1024 bytes; `KB` and `KiB` mean the
   same); a bare number is bytes.
 - **`--json`** prints exactly one JSON object on stdout, ending with a newline (`watch --json`
@@ -302,6 +304,59 @@ Human output: `build-1: sent TERM to 3 processes; 1 needed SIGKILL`, or
 ```
 
 Exits with 1 if `remaining` is not empty.
+
+## `ow ls`
+
+Lists jobs, newest first.
+
+| Flag | Meaning |
+| --- | --- |
+| `--here` | Only jobs started in the current directory or below it. |
+| `--name NAME` | Only jobs with this name. |
+| `--state STATE,…` | Only jobs in these states: `starting`, `running`, `draining` (the command exited; leftover processes or output are still open), `exited` (and drained), `lost`. Repeat the flag or separate with commas. |
+| `--limit N` | Show at most N jobs. Default 20; a note on stderr says how many more there are. |
+| `--all` | Show every job. |
+
+Human output is a table: id, state, exit code (or `signal N`, or `error` if the command couldn't
+start), how long ago it started, how long it ran, its size on disk and its command, cut at 60
+characters. With no jobs, `no jobs` goes to stderr. JSON:
+
+```json
+{"v":1,"jobs":[{"id":"build-2","name":"build","argv":["cargo","build"],"cwd":"/src/app",
+  "state":"exited","draining":false,"exit_code":0,"signal":null,"killed":false,"error":null,
+  "created_unix_ms":1797892353757,"elapsed_s":41.2,"disk_bytes":182733}],"more":0}
+```
+
+`state` and `draining` are as in the [job report](#job-report); `error` is the message of a
+command that failed to start; `elapsed_s` is null for a job that hasn't started; `more` counts
+jobs left out by `--limit`. Exits with 0.
+
+## `ow gc`
+
+Removes old jobs and their logs. A job is removed if it is over (exited and drained, or lost),
+it ended at least `--older-than` ago, and it isn't among the `--keep` newest finished jobs of its
+name. A job that never started (still `starting`) counts as over once nothing in it has changed
+for an hour. Running and draining jobs are never removed.
+
+| Flag | Meaning |
+| --- | --- |
+| `--older-than DURATION` | Default `7d`. `0` removes every finished job not kept by `--keep`. |
+| `--keep N` | Keep the N newest finished jobs of each name, however old; jobs without a name count as one name. Default 1, so a name keeps meaning its latest job and numbering goes on (`build-4` after `build-3`). |
+| `--dry-run`, `-n` | Show what would be removed; remove nothing. |
+
+When it ended is the latest of its exit record and the last change to its files. A job is
+renamed out of the way before it is deleted, so other commands see it whole or not at all.
+
+Human output: `removed ID (SIZE)` for each job, oldest first, then
+`removed N jobs, SIZE; kept M jobs`. JSON:
+
+```json
+{"v":1,"dry_run":false,"removed":[{"id":"build-1","bytes":182733}],"freed_bytes":182733,
+  "kept":4,"warnings":[]}
+```
+
+A job it couldn't read or remove is kept, named in `warnings`, and makes `gc` exit with 125
+after it has done the rest.
 
 ## Job report
 

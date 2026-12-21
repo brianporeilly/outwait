@@ -19,7 +19,9 @@ use outwait_core::supervisor;
 use outwait_core::wait::WaitError;
 use tracing_subscriber::EnvFilter;
 
+use cmd::gc::GcArgs;
 use cmd::kill::KillArgs;
+use cmd::ls::LsArgs;
 use cmd::read::ReadArgs;
 use cmd::run::RunArgs;
 use cmd::status::StatusArgs;
@@ -67,6 +69,8 @@ enum Command {
     Read(ReadArgs),
     Watch(WatchArgs),
     Kill(KillArgs),
+    Ls(LsArgs),
+    Gc(GcArgs),
     /// Supervise a job directory. Internal: `outwait run` starts this; don't run it yourself.
     #[command(name = "__supervise", hide = true)]
     Supervise {
@@ -200,6 +204,8 @@ pub fn main() -> ExitCode {
         Some(Command::Read(args)) => (args.json, cmd::read::read(&args)),
         Some(Command::Watch(args)) => (args.json, cmd::watch::watch(&args)),
         Some(Command::Kill(args)) => (args.json, cmd::kill::kill(&args)),
+        Some(Command::Ls(args)) => (args.json, cmd::ls::ls(&args)),
+        Some(Command::Gc(args)) => (args.json, cmd::gc::gc(&args)),
     };
     match result {
         Ok(code) => ExitCode::from(code),

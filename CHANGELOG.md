@@ -44,3 +44,6 @@ All notable changes to this project are documented here. The format follows
   with `OUTWAIT_POLL=1` (ADR 0009).
 - How-to guides for using outwait from Claude Code, Codex and Strands-based harnesses, and a
   shared block of agent instructions.
+- `ow ls` lists jobs, newest first, filtered by directory, name and state; `ow gc` removes
+  finished jobs older than a week (`--older-than`), keeping the newest of each name (`--keep`).
+  Durations accept `d` for days.

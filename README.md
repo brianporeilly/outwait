@@ -12,9 +12,9 @@ ow run --until 'Listening on' -- cargo run    # start, return once ready, keep r
 ```
 
 **Status:** early. `run`, `wait` (for exit, `--until`, `--fail-on`, `--stall`, with a timeout),
-`status`, `read` (normalized or raw, with `--ts`), `watch` and `kill` work, with `--json`; see
-the [CLI reference](docs/reference/cli.md). To use it from an agent, see the
-[how-to guides](docs/how-to/README.md#using-outwait). `ls` and `gc` are next.
+`status`, `read` (normalized or raw, with `--ts`), `watch`, `kill`, `ls` and `gc` work, with
+`--json`; see the [CLI reference](docs/reference/cli.md). To use it from an agent, see the
+[how-to guides](docs/how-to/README.md#using-outwait).
 
 - [Design](docs/explanation/design.md)
 - [Documentation](docs/README.md)

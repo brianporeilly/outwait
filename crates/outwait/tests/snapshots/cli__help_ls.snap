@@ -1,0 +1,38 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+List jobs, newest first
+
+Usage: outwait ls [OPTIONS]
+
+Options:
+      --here
+          Only jobs started in the current directory or below it
+
+      --name <NAME>
+          Only jobs with this name
+
+      --state <STATE>
+          Only jobs in these states (repeat, or separate with commas)
+
+          Possible values:
+          - starting
+          - running
+          - draining: The command exited; leftover processes or output are still open
+          - exited
+          - lost
+
+      --limit <N>
+          Show at most N jobs
+          
+          [default: 20]
+
+      --all
+          Show every job
+
+      --json
+          Print one JSON object
+
+  -h, --help
+          Print help (see a summary with '-h')

@@ -1,6 +1,8 @@
 //! One module per subcommand.
 
+pub(crate) mod gc;
 pub(crate) mod kill;
+pub(crate) mod ls;
 pub(crate) mod read;
 pub(crate) mod run;
 pub(crate) mod status;
