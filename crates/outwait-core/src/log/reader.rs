@@ -23,6 +23,14 @@ pub struct Record {
     pub payload: Vec<u8>,
 }
 
+impl Record {
+    /// The global offset just past this record: a cursor that resumes after it.
+    #[must_use]
+    pub fn end(&self) -> u64 {
+        self.offset + RECORD_HEADER_LEN + u64::try_from(self.payload.len()).unwrap_or(u64::MAX)
+    }
+}
+
 /// An entry in a [`Batch`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {

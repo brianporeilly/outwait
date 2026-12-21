@@ -1,0 +1,14 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Report a job's state, exit, sizes and timings, without its output
+
+Usage: outwait status [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Job id, or a name for that name's latest job
+
+Options:
+      --json  Print one JSON object
+  -h, --help  Print help

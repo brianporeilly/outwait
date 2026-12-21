@@ -1,18 +1,49 @@
 //! The outwait command-line interface, shared by the `outwait` and `ow` binaries.
 //!
-//! Both binaries call [`main`]; everything else is internal. See the
-//! [design](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/design.md) for the
-//! planned commands.
+//! Both binaries call [`main`]; everything else is internal. The commands are described in the
+//! [CLI reference](https://github.com/brianporeilly/outwait/blob/main/docs/reference/cli.md).
 
+mod cmd;
+mod report;
+mod units;
+
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use outwait_core::job::JobError;
+use outwait_core::log::LogError;
 use outwait_core::supervisor;
 use tracing_subscriber::EnvFilter;
 
+use cmd::kill::KillArgs;
+use cmd::read::ReadArgs;
+use cmd::run::RunArgs;
+use cmd::status::StatusArgs;
+use cmd::wait::WaitArgs;
+
 /// Environment variable that controls diagnostic logging (same syntax as `RUST_LOG`).
 const LOG_ENV: &str = "OUTWAIT_LOG";
+
+/// Exit codes ([ADR 0012](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0012-cli-exit-codes.md)).
+pub(crate) mod exit {
+    /// Success (and a job that exited with 0, for `wait`).
+    pub(crate) const SUCCESS: u8 = 0;
+    /// `kill`: some processes survived `SIGKILL`.
+    pub(crate) const REMAINING: u8 = 1;
+    /// `wait`: the timeout passed first.
+    pub(crate) const TIMEOUT: u8 = 124;
+    /// outwait itself failed, including usage errors and lost jobs.
+    pub(crate) const FAILURE: u8 = 125;
+    /// The job's command couldn't be started.
+    pub(crate) const NOT_STARTED: u8 = 127;
+
+    /// 128 + the signal number, as shells report it.
+    pub(crate) fn signal(signal: i32) -> u8 {
+        u8::try_from(128 + signal).unwrap_or(FAILURE)
+    }
+}
 
 /// Run long commands in the background; read, search, wait on and kill them.
 #[derive(Debug, Parser)]
@@ -24,6 +55,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    Run(RunArgs),
+    Wait(WaitArgs),
+    Status(StatusArgs),
+    Read(ReadArgs),
+    Kill(KillArgs),
     /// Supervise a job directory. Internal: `outwait run` starts this; don't run it yourself.
     #[command(name = "__supervise", hide = true)]
     Supervise {
@@ -32,14 +68,126 @@ enum Command {
     },
 }
 
+/// An error that reaches the user: a stable code, a message and the exit code.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    code: &'static str,
+    message: String,
+    exit: u8,
+    /// The job concerned, when there is one.
+    id: Option<String>,
+}
+
+impl From<JobError> for Failure {
+    fn from(error: JobError) -> Self {
+        let (exit, id) = match &error {
+            JobError::Spawn { id, .. } => (exit::NOT_STARTED, Some(id.clone())),
+            JobError::SupervisorFailed { id, .. } => (exit::FAILURE, Some(id.clone())),
+            _ => (exit::FAILURE, None),
+        };
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+            exit,
+            id,
+        }
+    }
+}
+
+impl From<LogError> for Failure {
+    fn from(error: LogError) -> Self {
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+            exit: exit::FAILURE,
+            id: None,
+        }
+    }
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self {
+            code: "io",
+            message: error.to_string(),
+            exit: exit::FAILURE,
+            id: None,
+        }
+    }
+}
+
+impl From<serde_json::Error> for Failure {
+    fn from(error: serde_json::Error) -> Self {
+        io::Error::from(error).into()
+    }
+}
+
+impl Failure {
+    /// The human message on stderr, or the JSON error object on stdout.
+    fn print(&self, json: bool) {
+        if json {
+            #[derive(serde::Serialize)]
+            struct Reply<'a> {
+                v: u32,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                id: Option<&'a str>,
+                error: Error<'a>,
+            }
+            #[derive(serde::Serialize)]
+            struct Error<'a> {
+                code: &'a str,
+                message: &'a str,
+            }
+            let reply = Reply {
+                v: 1,
+                id: self.id.as_deref(),
+                error: Error {
+                    code: self.code,
+                    message: &self.message,
+                },
+            };
+            if let Ok(line) = serde_json::to_string(&reply) {
+                let _ = writeln!(io::stdout(), "{line}");
+            }
+        } else {
+            let _ = writeln!(io::stderr(), "outwait: {}", self.message);
+        }
+    }
+}
+
 /// Entry point for both binaries.
 pub fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::from(if error.use_stderr() {
+                exit::FAILURE
+            } else {
+                exit::SUCCESS
+            });
+        }
+    };
     init_logging();
     tracing::debug!(schema = outwait_core::SCHEMA_VERSION, "started");
-    match cli.command {
-        None => ExitCode::SUCCESS,
-        Some(Command::Supervise { job_dir }) => supervise(&job_dir),
+    let (json, result) = match cli.command {
+        None => {
+            let _ = Cli::command().print_help();
+            return ExitCode::SUCCESS;
+        }
+        Some(Command::Supervise { job_dir }) => return supervise(&job_dir),
+        Some(Command::Run(args)) => (args.json, cmd::run::run(args)),
+        Some(Command::Wait(args)) => (args.json, cmd::wait::wait(&args)),
+        Some(Command::Status(args)) => (args.json, cmd::status::status(&args)),
+        Some(Command::Read(args)) => (args.json, cmd::read::read(&args)),
+        Some(Command::Kill(args)) => (args.json, cmd::kill::kill(&args)),
+    };
+    match result {
+        Ok(code) => ExitCode::from(code),
+        Err(failure) => {
+            failure.print(json);
+            ExitCode::from(failure.exit)
+        }
     }
 }
 
@@ -49,13 +197,13 @@ fn supervise(job_dir: &Path) -> ExitCode {
     if let Err(error) = supervisor::detach() {
         tracing::warn!(%error, "cannot start a new session; continuing in the caller's");
     }
-    match supervisor::run(job_dir, &mut std::io::stdout()) {
+    match supervisor::run(job_dir, &mut io::stdout()) {
         Ok(exit) => {
             tracing::debug!(?exit, "job ended");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("outwait __supervise: {error}");
+            let _ = writeln!(io::stderr(), "outwait __supervise: {error}");
             ExitCode::FAILURE
         }
     }
@@ -66,7 +214,7 @@ fn init_logging() {
     let filter = EnvFilter::try_from_env(LOG_ENV).unwrap_or_else(|_| EnvFilter::new("off"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_writer(io::stderr)
         .init();
 }
 
@@ -79,5 +227,11 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn signal_exit_codes() {
+        assert_eq!(super::exit::signal(9), 137);
+        assert_eq!(super::exit::signal(15), 143);
     }
 }

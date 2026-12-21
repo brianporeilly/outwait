@@ -1,0 +1,27 @@
+//! `outwait status`.
+
+use clap::Args;
+
+use crate::Failure;
+use crate::report::Report;
+
+/// Report a job's state, exit, sizes and timings, without its output.
+#[derive(Debug, Args)]
+pub(crate) struct StatusArgs {
+    /// Job id, or a name for that name's latest job.
+    id: String,
+    /// Print one JSON object.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+pub(crate) fn status(args: &StatusArgs) -> Result<u8, Failure> {
+    let report = Report::build(&super::find(&args.id)?, None, None)?;
+    let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+    if args.json {
+        report.print_json(&mut out)?;
+    } else {
+        report.print_human(&mut out, &mut err)?;
+    }
+    Ok(crate::exit::SUCCESS)
+}

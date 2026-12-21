@@ -1,0 +1,30 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Stop every process of a job: the command, or what it left behind after exiting.
+
+Sends SIGNAL, waits up to GRACE, then sends SIGKILL to anything left. Exits with 1 if processes survive even that.
+
+Usage: outwait kill [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Job id, or a name for that name's latest job
+
+Options:
+      --signal <SIGNAL>
+          First signal: TERM, INT, HUP or KILL
+          
+          [default: TERM]
+
+      --grace <DURATION>
+          How long to wait after the first signal before SIGKILL
+          
+          [default: 10s]
+
+      --json
+          Print one JSON object
+
+  -h, --help
+          Print help (see a summary with '-h')

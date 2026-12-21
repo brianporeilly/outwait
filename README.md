@@ -11,7 +11,10 @@ ow read build --tail 50 --ts elapsed          # bounded, normalized view of the 
 ow run --until 'Listening on' -- cargo run    # start, return once ready, keep running
 ```
 
-**Status:** design phase; nothing is implemented yet.
+**Status:** early. `run`, `wait` (for exit, with a timeout), `status`, `read` (raw output) and
+`kill` work, with `--json`; see the [CLI reference](docs/reference/cli.md). Wait conditions
+(`--until`, `--fail-on`, `--stall`), normalized output (`--ts`), `watch` and harness guides are
+next, so the example above is the target rather than today's behavior.
 
 - [Design](docs/explanation/design.md)
 - [Documentation](docs/README.md)

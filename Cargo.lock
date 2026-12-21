@@ -414,6 +414,7 @@ dependencies = [
  "outwait-core",
  "outwait-testbin",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

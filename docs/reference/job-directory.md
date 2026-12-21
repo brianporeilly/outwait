@@ -177,6 +177,8 @@ running or the job is draining:
    the job.
 3. Wait up to the grace period (default 10 s) for them to go, then send `SIGKILL` to the
    process group and to any that are left.
+4. If the supervisor is alive, wait up to 2 s for it to record the exit (and, once nothing is
+   left, `drained`), so the next reader sees the result.
 
 A job that is `exited` and not draining has nothing left to stop. For a `lost` job only the
 process group can be found, since the supervisor's inherited processes are unknown.

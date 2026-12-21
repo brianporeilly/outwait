@@ -1,0 +1,19 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Print a job's output, as recorded (escapes and `\r` are not cleaned up yet)
+
+Usage: outwait read [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Job id, or a name for that name's latest job
+
+Options:
+      --head <N>          Only the first N lines
+      --tail <N>          Only the last N lines
+      --stream <STREAM>   Which output to show [default: both] [possible values: out, err, both]
+      --since <CURSOR>    Start at this cursor (from an earlier `read` or `status`) [default: 0]
+      --max-bytes <SIZE>  Stop after about this much output (0: no limit); continue with `--since` [default: 256K]
+      --json              Print one JSON object
+  -h, --help              Print help

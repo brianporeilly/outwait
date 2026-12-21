@@ -22,3 +22,4 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub mod job;
 pub mod log;
 pub mod supervisor;
+pub mod view;

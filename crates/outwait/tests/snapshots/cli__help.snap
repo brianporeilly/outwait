@@ -4,7 +4,15 @@ expression: stdout
 ---
 Run long commands in the background; read, search, wait on and kill them from a terminal or an agent.
 
-Usage: outwait
+Usage: outwait [COMMAND]
+
+Commands:
+  run     Start a command in the background and print its job id
+  wait    Wait until a job's command exits, then report how it ended
+  status  Report a job's state, exit, sizes and timings, without its output
+  read    Print a job's output, as recorded (escapes and `\r` are not cleaned up yet)
+  kill    Stop every process of a job: the command, or what it left behind after exiting
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
