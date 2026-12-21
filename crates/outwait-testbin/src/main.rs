@@ -15,6 +15,7 @@
 //! | `ignore:NAME` | survive `TERM`, `INT` or `HUP` from now on (only `SIGKILL` ends it) |
 //! | `bg:STEPS` | start a copy of itself running `STEPS` (separated by `,`) in the background, sharing stdout and stderr, and don't wait for it |
 //! | `bg-quiet:STEPS` | the same, with stdin, stdout and stderr on `/dev/null` |
+//! | `tty:` | write to stdout which of stdin, stdout and stderr are terminals and whether `/dev/tty` opens, as `in=BOOL out=BOOL err=BOOL ctl=BOOL`, and a newline |
 //! | `setsid:` | start a new session (leave the process group) |
 //! | `await:PATH` | wait until `PATH` exists (checking every 10 ms, failing after 60 s) |
 //!
@@ -24,7 +25,7 @@
 //!
 //! More steps (prompts, daemonizing children, signals) are added as tests need them.
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
@@ -49,6 +50,7 @@ enum Step {
     Ignore(i32),
     Background { steps: Vec<String>, quiet: bool },
     Setsid,
+    Tty,
     Await(PathBuf),
 }
 
@@ -116,6 +118,16 @@ fn run(steps: &[Step]) -> io::Result<u8> {
                 }
                 // Not waited for: it is meant to outlive us.
                 drop(command.spawn()?);
+            }
+            Step::Tty => {
+                let text = format!(
+                    "in={} out={} err={} ctl={}",
+                    io::stdin().is_terminal(),
+                    io::stdout().is_terminal(),
+                    io::stderr().is_terminal(),
+                    std::fs::File::open("/dev/tty").is_ok(),
+                );
+                write_line(&mut io::stdout().lock(), text.as_bytes())?;
             }
             Step::Setsid => {
                 rustix::process::setsid()?;
@@ -188,6 +200,8 @@ fn parse_step(arg: &str) -> Result<Step, String> {
         }
         "setsid" if value.is_empty() => Ok(Step::Setsid),
         "setsid" => Err("`setsid:` takes no value".to_owned()),
+        "tty" if value.is_empty() => Ok(Step::Tty),
+        "tty" => Err("`tty:` takes no value".to_owned()),
         "await" if !value.is_empty() => Ok(Step::Await(value.into())),
         "await" => Err("`await:` needs a path".to_owned()),
         _ => Err(format!("unknown step `{kind}`")),
@@ -274,6 +288,7 @@ mod tests {
         assert!(parse_step("ignore:KILL").is_err());
         assert!(parse_step("setsid:x").is_err());
         assert!(parse_step("await:").is_err());
+        assert!(parse_step("tty:x").is_err());
     }
 
     #[test]

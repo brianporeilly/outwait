@@ -60,7 +60,7 @@ ignored: adding a field doesn't change `"v"`.
 ### `meta.json`
 
 ```json
-{"v":1,"id":"build-1","name":"build","argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"pipes","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000}
+{"v":1,"id":"build-1","name":"build","argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000}
 ```
 
 | Field | Type | Meaning |
@@ -71,7 +71,7 @@ ignored: adding a field doesn't change `"v"`.
 | `argv` | array of strings | the command and its arguments, run without a shell |
 | `cwd` | string | absolute working directory of the command |
 | `env` | object of strings | variables set on top of the environment the supervisor inherited |
-| `io` | string | how the command's streams are connected: `pipes` (stdin `/dev/null`, stdout and stderr on separate pipes) |
+| `io` | string | how the command's streams should be connected: `hybrid` (stdin `/dev/null`, stdout on a terminal, stderr on a pipe), `pty` (all three on one controlling terminal) or `pipes` (stdin `/dev/null`, stdout and stderr on separate pipes) |
 | `segment_size` | integer | log segment size in bytes |
 | `max_log` | integer | log size cap in bytes |
 | `created_unix_ms` | integer | creation time, milliseconds since the Unix epoch |
@@ -86,7 +86,7 @@ One object per line, appended with a single write each. A reader that finds a la
 a newline is reading while it is written and should read it again later.
 
 ```json
-{"v":1,"event":"started","unix_ms":1766340000012,"pid":41235,"supervisor_pid":41230}
+{"v":1,"event":"started","unix_ms":1766340000012,"pid":41235,"supervisor_pid":41230,"io":"hybrid"}
 {"v":1,"event":"exited","unix_ms":1766340312400,"exit_code":0,"signal":null,"error":null,"lingering":{"pids":[41301],"output_open":false},"killed":false}
 {"v":1,"event":"reaped","unix_ms":1766340317400,"signal":15,"pids":[41301]}
 {"v":1,"event":"drained","unix_ms":1766340317420}
@@ -94,7 +94,7 @@ a newline is reading while it is written and should read it again later.
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `started` | `unix_ms`, `pid`, `supervisor_pid` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment |
+| `started` | `unix_ms`, `pid`, `supervisor_pid`, `io` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment. `io` is how the streams really are connected: as in `meta.json`, or `pipes` if `hybrid` got no terminal |
 | `log_error` | `unix_ms`, `error` | writing the output log failed; output after this is lost. Written once |
 | `exited` | `unix_ms`, `exit_code`, `signal`, `error`, `lingering`, `killed` | the command ended; same values as `exit.json` |
 | `reaped` | `unix_ms`, `signal`, `pids` | with `--reap`, the supervisor sent `signal` to the processes the command left behind |

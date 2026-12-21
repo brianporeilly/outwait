@@ -3,3 +3,4 @@
 //! [conventions]: https://github.com/brianporeilly/outwait/blob/main/docs/reference/conventions/rust.md
 
 pub(crate) mod follow;
+pub(crate) mod pty;

@@ -5,8 +5,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::Args;
-use outwait_core::job::{self, JobError, JobSpec};
+use clap::{Args, ValueEnum};
+use outwait_core::job::{self, IoMode, JobError, JobSpec};
 use outwait_core::log::WriterOptions;
 
 use super::wait::{WaitOptions, wait_and_report};
@@ -31,6 +31,10 @@ pub(crate) struct RunArgs {
     /// Working directory for the command (default: the current one).
     #[arg(long, value_name = "DIR")]
     cwd: Option<PathBuf>,
+    /// How to connect the command: `hybrid` gives it a terminal on stdout and a pipe on stderr,
+    /// `pty` one terminal for everything, `pipes` no terminal.
+    #[arg(long, value_enum, default_value_t = IoArg::Hybrid, value_name = "MODE")]
+    io: IoArg,
     /// Stop processes the command leaves behind, GRACE after it exits (default 5s).
     #[arg(
         long,
@@ -63,6 +67,24 @@ pub(crate) struct RunArgs {
     command: Vec<OsString>,
 }
 
+/// `--io`, see [`IoMode`].
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum IoArg {
+    Hybrid,
+    Pty,
+    Pipes,
+}
+
+impl From<IoArg> for IoMode {
+    fn from(arg: IoArg) -> Self {
+        match arg {
+            IoArg::Hybrid => Self::Hybrid,
+            IoArg::Pty => Self::Pty,
+            IoArg::Pipes => Self::Pipes,
+        }
+    }
+}
+
 fn parse_env(text: &str) -> Result<(OsString, OsString), String> {
     match text.split_once('=') {
         Some((key, value)) if !key.is_empty() => Ok((key.into(), value.into())),
@@ -85,6 +107,7 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
     spec.name = args.name;
     spec.env = args.env;
     spec.reap = args.reap;
+    spec.io = args.io.into();
     if let Some(max_log) = args.max_log {
         spec.log = WriterOptions {
             segment_size: segment_size(max_log),

@@ -120,6 +120,8 @@ record             = ts:u64 (monotonic ns since start)  len:u32  stream:u8 (out|
 
 ### I/O modes (`--io`)
 
+Decided in [ADR 0014](decisions/0014-stdout-is-a-terminal-by-default.md):
+
 | Mode | stdin | stdout | stderr | Notes |
 | --- | --- | --- | --- | --- |
 | `hybrid` (**default**) | `/dev/null` | PTY | pipe | stdout line-buffers (`isatty(1)`), streams stay separate, prompts fail fast |
@@ -127,7 +129,7 @@ record             = ts:u64 (monotonic ns since start)  len:u32  stream:u8 (out|
 | `pipes` | `/dev/null` | pipe | pipe | plainest; may block-buffer |
 
 - `--stdin pipe` opts into interactivity; `ow send <id> 'y\n'` writes to it.
-- Buffering-hint envs are set by default (`PYTHONUNBUFFERED=1`, etc.).
+- No buffering-hint variables (`PYTHONUNBUFFERED=1`, etc.): a terminal makes them unnecessary.
 
 ### Colors
 
@@ -309,7 +311,7 @@ compatible; removing or changing a field bumps `v`.
    [scaffold checklist](../reference/conventions/workspace-scaffold.md): `outwait-core` (log format, job dir, supervisor, reader),
    `outwait` (CLI, binaries `outwait` + `ow`), `outwait-mcp` (stub).
 2. Supervisor: spawn with `hybrid`/`pipes`/`pty`, framed log, `exit.json`,
-   flock, subreaper, process-group kill. (Done for `pipes`.)
+   flock, subreaper, process-group kill. (Done.)
 3. Reader: normalization (CR collapse, escape classes), index, `read`/`status`.
    (Done, except the index.)
 4. `wait`/`watch` with conditions, cursors, inotify follow. (Done, except

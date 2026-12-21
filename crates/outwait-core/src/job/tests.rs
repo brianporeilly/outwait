@@ -103,7 +103,7 @@ fn create_writes_meta_and_private_directories() {
     assert_eq!(meta.argv, ["echo", "hi"]);
     assert_eq!(Path::new(&meta.cwd), state.path());
     assert_eq!(meta.env.get("COLOR").map(String::as_str), Some("0"));
-    assert_eq!(meta.io, IoMode::Pipes);
+    assert_eq!(meta.io, IoMode::Hybrid);
     assert_eq!(dir.state().unwrap(), JobState::Starting);
     assert_eq!(file_names(&dir), ["meta.json"]);
 
@@ -398,4 +398,77 @@ fn gc_never_removes_a_running_job() {
     let report = gc(state.path(), &GcOptions::new(Duration::ZERO, 0, false)).unwrap();
     assert_eq!(report.removed, []);
     assert!(dir.path().exists());
+}
+
+fn run_with_io(io: IoMode, steps: &[&str]) -> (tempfile::TempDir, JobDir, ExitRecord) {
+    let mut spec = testbin_spec(steps);
+    spec.io = io;
+    let (state, dir, exit, _) = run_inline(&spec);
+    let used = events(&dir).into_iter().find_map(|event| match event {
+        Event::Started { io, .. } => io,
+        _ => None,
+    });
+    assert_eq!(used, Some(io), "tests need a pseudo-terminal");
+    (state, dir, exit)
+}
+
+#[test]
+fn each_io_mode_connects_the_streams_as_documented() {
+    for (io, stream, expected) in [
+        (
+            IoMode::Hybrid,
+            Stream::Stdout,
+            "in=false out=true err=false ctl=false\n",
+        ),
+        (
+            IoMode::Pty,
+            Stream::Pty,
+            "in=true out=true err=true ctl=true\n",
+        ),
+        (
+            IoMode::Pipes,
+            Stream::Stdout,
+            "in=false out=false err=false ctl=false\n",
+        ),
+    ] {
+        let (_state, dir, exit) = run_with_io(io, &["tty:"]);
+        assert_eq!(exit.exit_code, Some(0), "{io:?}");
+        assert_eq!(output(&dir), [(stream, expected.to_owned())], "{io:?}");
+    }
+}
+
+#[test]
+fn a_terminal_job_gets_a_capable_terminal_and_no_pager() {
+    let steps = ["env:TERM", "env:PAGER", "env:GIT_PAGER"];
+    let text = |dir: &JobDir| {
+        output(dir)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<String>()
+    };
+    let (_state, dir, _) = run_with_io(IoMode::Hybrid, &steps);
+    assert_eq!(text(&dir), "xterm-256color\ncat\ncat\n");
+    // What the job sets itself wins.
+    let mut spec = testbin_spec(&steps);
+    spec.env = vec![("PAGER".into(), "less".into())];
+    let (_state, dir, ..) = run_inline(&spec);
+    assert_eq!(text(&dir), "xterm-256color\nless\ncat\n");
+}
+
+#[test]
+fn terminal_output_is_complete_and_unchanged() {
+    let steps: Vec<String> = (0..500)
+        .map(|i| format!(r"out:line {i} \e[32mok\e[0m"))
+        .collect();
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    let expected: Vec<String> = (0..500)
+        .map(|i| format!("line {i} \x1b[32mok\x1b[0m\n"))
+        .collect();
+    let expected = expected.concat();
+    for io in [IoMode::Hybrid, IoMode::Pty] {
+        let (_state, dir, exit) = run_with_io(io, &steps);
+        assert_eq!(exit.exit_code, Some(0));
+        let text: String = output(&dir).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(text, expected, "{io:?}");
+    }
 }

@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::time::Duration;
 
-use outwait_core::job::{ErrorInfo, Event, JobDir, JobState, Lingering};
+use outwait_core::job::{ErrorInfo, Event, IoMode, JobDir, JobState, Lingering};
 use outwait_core::log::Stream;
 use outwait_core::view::{self, Line, Streams};
 use outwait_core::wait::{Fired, Outcome};
@@ -24,6 +24,8 @@ pub(crate) struct Report {
     name: Option<String>,
     argv: Vec<String>,
     cwd: String,
+    /// How the command's streams are connected.
+    io: IoMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     fired: Option<Fired>,
     /// `wait` only: the timeout it used, `null` for none.
@@ -134,7 +136,9 @@ impl Report {
         let meta = dir.meta()?;
         let state = dir.state()?;
         let started = dir.events()?.into_iter().find_map(|event| match event {
-            Event::Started { unix_ms, pid, .. } => Some((unix_ms, pid)),
+            Event::Started {
+                unix_ms, pid, io, ..
+            } => Some((unix_ms, pid, io)),
             _ => None,
         });
         let summary = view::summarize(
@@ -151,12 +155,12 @@ impl Report {
         };
         let elapsed_s = match (&exit, started) {
             (Some(exit), _) => Some(millis_to_secs(exit.elapsed_ms)),
-            (None, Some((since, _))) => Some(millis_to_secs(now.saturating_sub(since))),
+            (None, Some((since, ..))) => Some(millis_to_secs(now.saturating_sub(since))),
             (None, None) => None,
         };
         let busy = matches!(state, JobState::Running) || draining;
         let idle_s = match started {
-            Some((since, _)) if busy => {
+            Some((since, ..)) if busy => {
                 let last = since + summary.last_output_ns.unwrap_or(0) / 1_000_000;
                 Some(millis_to_secs(now.saturating_sub(last)))
             }
@@ -169,6 +173,7 @@ impl Report {
             name: meta.name.clone(),
             argv: meta.argv.clone(),
             cwd: meta.cwd.clone(),
+            io: started.and_then(|(.., io)| io).unwrap_or(meta.io),
             fired,
             timeout_s: None,
             matched: None,
@@ -176,7 +181,7 @@ impl Report {
             stall_s: None,
             state: state_name,
             draining,
-            pid: started.map(|(_, pid)| pid),
+            pid: started.map(|(_, pid, _)| pid),
             exit_code: exit.as_ref().and_then(|e| e.exit_code),
             signal: exit.as_ref().and_then(|e| e.signal),
             killed: exit.as_ref().is_some_and(|e| e.killed),
@@ -205,6 +210,13 @@ impl Report {
             warnings: Vec::new(),
         };
         report.warnings = report.compute_warnings();
+        if report.io != meta.io {
+            report.warnings.push(
+                "no pseudo-terminal was available, so stdout is a pipe and the command may hold \
+                 back its output (`ow run --io pipes` asks for that without this warning)"
+                    .to_owned(),
+            );
+        }
         Ok(report)
     }
 

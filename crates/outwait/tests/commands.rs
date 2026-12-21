@@ -911,6 +911,50 @@ fn watch_timeout() {
     );
 }
 
+// ---- run --io ----
+
+#[test]
+fn stdout_is_a_terminal_unless_pipes_are_asked_for() {
+    let state = State::new();
+    for (args, stream, text) in [
+        (&[][..], "out", "in=false out=true err=false ctl=false"),
+        (
+            &["--io", "pipes"][..],
+            "out",
+            "in=false out=false err=false ctl=false",
+        ),
+        (
+            &["--io", "pty"][..],
+            "pty",
+            "in=true out=true err=true ctl=true",
+        ),
+    ] {
+        let id = state.run("io", args, &["tty:"]);
+        let (reply, code) = state.json(&["wait", &id]);
+        assert_eq!(code, 0, "{reply}");
+        assert_eq!(reply["io"], *args.last().unwrap_or(&"hybrid"));
+        assert_eq!(reply["warnings"], serde_json::json!([]));
+        assert_eq!(reply["tail"][0]["stream"], stream);
+        assert_eq!(reply["tail"][0]["text"], text);
+    }
+}
+
+#[test]
+fn a_prompt_in_a_pty_job_stalls_and_can_be_killed() {
+    let state = State::new();
+    let id = state.run(
+        "ask",
+        &["--io", "pty"],
+        &["write:Continue? ", "sleep:60000"],
+    );
+    let (reply, code) = state.json(&["wait", &id, "--stall", "200ms"]);
+    assert_eq!(code, 124, "{reply}");
+    assert_eq!(reply["likely_prompt"], true, "{reply}");
+    state.ow().args(["kill", &id]).assert().success();
+    let (reply, _) = state.json(&["wait", &id]);
+    assert_eq!(reply["killed"], true, "{reply}");
+}
+
 // ---- ls and gc ----
 
 #[test]
