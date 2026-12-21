@@ -16,3 +16,7 @@ All notable changes to this project are documented here. The format follows
   replacing Dependabot.
 - PR titles are checked as Conventional Commits; an optional `commit-msg` hook checks commits
   locally.
+- Job directories (`meta.json`, `events.jsonl`, `exit.json`, the lock and the derived job state)
+  and the per-job supervisor, which runs a command detached with stdout and stderr on pipes and
+  records its output and exit. Not reachable from the CLI yet, apart from the internal
+  `__supervise` subcommand.

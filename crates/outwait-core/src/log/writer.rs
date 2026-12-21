@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use super::LogError;
@@ -57,7 +58,11 @@ impl LogWriter {
     ///
     /// [`LogError::AlreadyExists`] if `dir` already holds segments, or [`LogError::Io`].
     pub fn create(dir: &Path, options: WriterOptions) -> Result<Self, LogError> {
-        fs::create_dir_all(dir).map_err(LogError::io(dir))?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(LogError::io(dir))?;
         if !list_segments(dir)?.is_empty() {
             return Err(LogError::AlreadyExists { path: dir.into() });
         }
@@ -186,6 +191,7 @@ fn create_segment(dir: &Path, start: u64) -> Result<File, LogError> {
     let mut file = OpenOptions::new()
         .append(true)
         .create_new(true)
+        .mode(0o600)
         .open(&path)
         .map_err(LogError::io(&path))?;
     file.write_all(&encode_segment_header(start))

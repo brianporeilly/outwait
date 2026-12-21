@@ -30,6 +30,9 @@ ignore = true
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path-only dev-dependencies on unpublished workspace crates (the test fixture) aren't wildcards:
+# cargo drops them when publishing.
+allow-wildcard-paths = true
 highlight = "all"
 
 [sources]

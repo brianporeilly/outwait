@@ -11,9 +11,14 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
+outwait-testbin = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 
