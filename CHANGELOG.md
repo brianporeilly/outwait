@@ -28,3 +28,5 @@ All notable changes to this project are documented here. The format follows
   `--max-bytes`) and `ow kill`, each with `--json`. Human output warns about processes a command
   left behind. Exit codes follow `timeout(1)` (ADR 0012): the command's own code, 124 for a
   timeout, 125 for an outwait failure, 127 when the command couldn't start and 128+N for signal N.
+- `ow wait` and `ow run --wait` give up after 9 minutes by default, under common agent tool-call
+  limits; `--timeout none` waits without a limit.
