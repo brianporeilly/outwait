@@ -10,10 +10,16 @@ use serde::{Deserialize, Serialize};
 pub const JOB_SCHEMA_VERSION: u32 = 1;
 
 /// How the command's standard streams are connected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum IoMode {
+    /// stdin is `/dev/null`, stdout a terminal and stderr a pipe. The terminal isn't the
+    /// command's controlling terminal. The default.
+    #[default]
+    Hybrid,
+    /// All three are one terminal, which is also the controlling terminal.
+    Pty,
     /// stdin is `/dev/null`; stdout and stderr are separate pipes.
     Pipes,
 }
@@ -34,7 +40,7 @@ pub struct Meta {
     pub cwd: String,
     /// Variables set for the command on top of the inherited environment.
     pub env: BTreeMap<String, String>,
-    /// How the command's streams are connected.
+    /// How the command's streams should be connected; [`Event::Started`] says how they are.
     pub io: IoMode,
     /// Size at which the log starts a new segment, in bytes.
     pub segment_size: u64,
@@ -166,6 +172,10 @@ pub enum Event {
         pid: u32,
         /// Process id of the supervisor.
         supervisor_pid: u32,
+        /// How the command's streams are connected: [`Meta::io`], or [`IoMode::Pipes`] instead
+        /// of [`IoMode::Hybrid`] if no terminal was available.
+        #[serde(default)]
+        io: Option<IoMode>,
     },
     /// The supervisor couldn't write output to the log; output from here on is lost.
     LogError {

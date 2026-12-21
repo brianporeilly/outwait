@@ -228,10 +228,12 @@ pub struct JobSpec {
     /// With `Some`, stop processes the command leaves behind this long after it exits
     /// (`--reap`).
     pub reap: Option<Duration>,
+    /// How the command's streams are connected.
+    pub io: IoMode,
 }
 
 impl JobSpec {
-    /// Runs `argv` in `cwd`, unnamed, with no extra variables and the default log limits.
+    /// Runs `argv` in `cwd`, unnamed, with no extra variables, the default log limits and I/O mode.
     pub fn new(
         argv: impl IntoIterator<Item = impl Into<OsString>>,
         cwd: impl Into<PathBuf>,
@@ -243,6 +245,7 @@ impl JobSpec {
             name: None,
             log: WriterOptions::default(),
             reap: None,
+            io: IoMode::default(),
         }
     }
 }
@@ -491,7 +494,7 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
         argv,
         cwd,
         env,
-        io: IoMode::Pipes,
+        io: spec.io,
         segment_size: spec.log.segment_size,
         max_log: spec.log.max_log,
         created_unix_ms: fsutil::now_unix_ms(),

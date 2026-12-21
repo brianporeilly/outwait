@@ -4,8 +4,8 @@
 //! (see [`crate::job::start`]). It then calls [`detach`] and [`run`]. [`run`]:
 //!
 //! 1. takes the job directory's lock and holds it until it returns;
-//! 2. starts the command from `meta.json` in its own process group, with stdin from `/dev/null`
-//!    and stdout and stderr on pipes;
+//! 2. starts the command from `meta.json` in its own process group, with its standard streams
+//!    on a terminal, pipes or both ([`IoMode`]);
 //! 3. writes the [`Handshake`] line, so the launcher can return;
 //! 4. appends everything the command prints to the output log;
 //! 5. when the command exits, records the exit in `events.jsonl` and then in `exit.json`, with
@@ -15,14 +15,16 @@
 //!
 //! On Linux the supervisor is a child subreaper, so processes that leave the command's process
 //! group are still found. See
-//! [ADR 0011](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0011-a-job-ends-twice.md)
+//! [ADR 0011](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0011-a-job-ends-twice.md),
+//! [ADR 0014](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0014-stdout-is-a-terminal-by-default.md)
 //! and [ADR 0002](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0002-daemonless-per-job-supervisor.md).
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,10 +32,11 @@ use std::time::{Duration, Instant};
 use rustix::process::Signal;
 
 use crate::job::{
-    ErrorInfo, Event, EventLine, ExitRecord, Handshake, JOB_SCHEMA_VERSION, JobDir, JobError,
-    Lingering, files, fsutil, tree,
+    ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION, JobDir,
+    JobError, Lingering, Meta, files, fsutil, tree,
 };
 use crate::log::{LogWriter, Stream, WriterOptions};
+use crate::sys::pty::{self, Pty};
 
 /// Bytes read from a pipe at a time.
 const READ_SIZE: usize = 64 * 1024;
@@ -48,6 +51,13 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(250);
 /// With `--reap`, how long after `SIGTERM` to send `SIGKILL`.
 const REAP_KILL_AFTER: Duration = Duration::from_secs(5);
+/// Set for a command that writes to a terminal, unless the job sets them itself: a capable
+/// terminal, but no pagers, which would wait for a key.
+const TERMINAL_ENV: [(&str, &str); 3] = [
+    ("TERM", "xterm-256color"),
+    ("PAGER", "cat"),
+    ("GIT_PAGER", "cat"),
+];
 
 /// Starts a new session, so the supervisor has no controlling terminal and isn't signalled
 /// when the terminal that started the job closes or is interrupted.
@@ -145,21 +155,14 @@ fn supervise(
         },
     )?;
 
-    let (program, args) = meta.argv.split_first().ok_or(JobError::EmptyCommand)?;
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(&meta.cwd)
-        .envs(&meta.env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own process group, so the whole tree can be signalled at once.
-        .process_group(0);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            let error = ErrorInfo::new("spawn_failed", format!("cannot run `{program}`: {error}"));
+    let Spawned {
+        mut child,
+        terminal,
+        io,
+    } = match spawn(&meta) {
+        Ok(spawned) => spawned,
+        Err(message) => {
+            let error = ErrorInfo::new("spawn_failed", message);
             let exit = ExitRecord::failed(error.clone(), started.elapsed(), fsutil::now_unix_ms());
             finish(dir, &mut events, &exit)?;
             events.append(&Event::Drained {
@@ -174,12 +177,26 @@ fn supervise(
         unix_ms: fsutil::now_unix_ms(),
         pid,
         supervisor_pid: std::process::id(),
+        io: Some(io),
     })?;
     send(&Handshake::Running { pid });
 
     let (sender, messages) = mpsc::sync_channel(QUEUE_LEN);
     let mut threads = Vec::new();
     let mut open_pipes = 0;
+    let slave = terminal.map(|Pty { master, slave }| {
+        let sender = sender.clone();
+        let stream = if io == IoMode::Pty {
+            Stream::Pty
+        } else {
+            Stream::Stdout
+        };
+        open_pipes += 1;
+        threads.push(thread::spawn(move || {
+            pump(master, stream, started, &sender);
+        }));
+        slave
+    });
     if let Some(stdout) = child.stdout.take() {
         let sender = sender.clone();
         open_pipes += 1;
@@ -197,7 +214,11 @@ fn supervise(
     {
         let sender = sender.clone();
         threads.push(thread::spawn(move || {
-            let _ = sender.send(Message::Exited(child.wait()));
+            let status = child.wait();
+            // Held until now because macOS can discard output still in the terminal when the
+            // command closes it last. Closing it here lets the reader see the end.
+            drop(slave);
+            let _ = sender.send(Message::Exited(status));
         }));
     }
     // `sender` stays alive, so the channel never disconnects and every wait below is bounded
@@ -223,10 +244,79 @@ fn supervise(
     Ok(exit)
 }
 
+/// A command that was started.
+struct Spawned {
+    child: Child,
+    /// The terminal it writes to, if any.
+    terminal: Option<Pty>,
+    /// How its streams are really connected.
+    io: IoMode,
+}
+
+/// Starts the job's command; the error is a message for the user.
+fn spawn(meta: &Meta) -> Result<Spawned, String> {
+    let (program, args) = meta.argv.split_first().ok_or("no command to run")?;
+    let (io, terminal) = open_terminal(meta.io, pty::open)
+        .map_err(|error| format!("cannot open a pseudo-terminal for `{program}`: {error}"))?;
+    let failed = |error: io::Error| format!("cannot run `{program}`: {error}");
+    let slave = || -> Result<Stdio, String> {
+        match &terminal {
+            Some(terminal) => terminal
+                .slave
+                .try_clone()
+                .map(|fd: OwnedFd| fd.into())
+                .map_err(failed),
+            None => Ok(Stdio::piped()),
+        }
+    };
+    let mut command = Command::new(program);
+    command.args(args).current_dir(&meta.cwd);
+    if terminal.is_some() {
+        command.envs(TERMINAL_ENV);
+    }
+    command.envs(&meta.env).stdout(slave()?);
+    // Either way it leads its own process group, so the whole tree can be signalled at once.
+    if io == IoMode::Pty {
+        command.stdin(slave()?).stderr(slave()?);
+        pty::control_terminal(&mut command);
+    } else {
+        command
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .process_group(0);
+    }
+    let child = command.spawn().map_err(failed)?;
+    // Dropping `command` closes the supervisor's copies of the terminal.
+    Ok(Spawned {
+        child,
+        terminal,
+        io,
+    })
+}
+
+/// Opens the terminal `wanted` needs. Without one, `hybrid` becomes `pipes`: a sandbox that
+/// forbids terminals shouldn't stop jobs that didn't ask for one.
+fn open_terminal(
+    wanted: IoMode,
+    open: impl FnOnce() -> io::Result<Pty>,
+) -> io::Result<(IoMode, Option<Pty>)> {
+    if wanted == IoMode::Pipes {
+        return Ok((wanted, None));
+    }
+    match open() {
+        Ok(terminal) => Ok((wanted, Some(terminal))),
+        Err(error) if wanted == IoMode::Hybrid => {
+            tracing::warn!(%error, "cannot open a pseudo-terminal; using pipes");
+            Ok((IoMode::Pipes, None))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// What the supervisor threads report to the main loop.
 enum Message {
     Chunk(Chunk),
-    /// A pipe reached end of file.
+    /// A pipe or the terminal reached end of file.
     Closed,
     /// The command exited.
     Exited(io::Result<ExitStatus>),
@@ -464,4 +554,20 @@ fn write_handshake(out: &mut impl Write, message: &Handshake) -> io::Result<()> 
     line.push(b'\n');
     out.write_all(&line)?;
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_hybrid_falls_back_to_pipes() {
+        let refuse = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        let (io, terminal) = open_terminal(IoMode::Hybrid, refuse).unwrap();
+        assert_eq!(io, IoMode::Pipes);
+        assert!(terminal.is_none());
+        assert!(open_terminal(IoMode::Pty, refuse).is_err());
+        let (io, _) = open_terminal(IoMode::Pipes, refuse).unwrap();
+        assert_eq!(io, IoMode::Pipes);
+    }
 }

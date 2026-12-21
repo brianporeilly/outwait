@@ -5,9 +5,10 @@ for flags; this page adds output formats, exit codes and behavior. Implemented i
 crate (`crates/outwait/src`).
 
 ```text
-ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--reap[=GRACE]] [--max-log SIZE]
-          [--wait] [--until REGEX] [--fail-on REGEX] [--stall DURATION]
-          [--timeout DURATION|none] [--tail N] [--json] [--] COMMAND [ARGS]...
+ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--io hybrid|pty|pipes]
+          [--reap[=GRACE]] [--max-log SIZE] [--wait] [--until REGEX]
+          [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none] [--tail N]
+          [--json] [--] COMMAND [ARGS]...
 ow wait   ID [--until REGEX] [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none]
           [--since CURSOR] [--tail N] [--json]
 ow status ID [--json]
@@ -21,8 +22,8 @@ ow ls     [--here] [--name NAME] [--state STATE,…] [--limit N | --all] [--json
 ow gc     [--older-than DURATION] [--keep N] [--dry-run] [--json]
 ```
 
-Planned and not implemented yet: `rerun`, `send`, `wait --probe`, `--io`
-modes and `--on-event`. See the [design](../explanation/design.md).
+Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
+`--on-event`. See the [design](../explanation/design.md).
 
 ## Common rules
 
@@ -82,6 +83,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--name NAME` | Ids become `NAME-1`, `NAME-2`, … Letters, digits, `.`, `_` and `-`. |
 | `--env KEY=VALUE` | Set a variable for the command; repeatable. The rest of the environment is inherited. |
 | `--cwd DIR` | Working directory for the command. Default: the current one. |
+| `--io hybrid\|pty\|pipes` | How the command is connected; see [I/O modes](#io-modes). Default `hybrid`. |
 | `--reap[=GRACE]` | `GRACE` (default `5s`) after the command exits, stop the processes it left behind: `SIGTERM`, then `SIGKILL` 5 s later. Needs `=` for the value. |
 | `--max-log SIZE` | Cap the output log. The start and the newest output are kept; the middle is dropped and counted in `omitted_bytes`. |
 | `--wait` | Wait for the command to exit and report as `ow wait` does, with the same exit code. |
@@ -96,6 +98,24 @@ Human output: the job id on stdout, and a hint on stderr. JSON:
 
 When it waits, the output is `ow wait`'s instead. A command that can't start is still a job: its
 `exit.json` holds the error, and `run` exits with 127.
+
+### I/O modes
+
+| `--io` | stdin | stdout | stderr | Use it for |
+| --- | --- | --- | --- | --- |
+| `hybrid` | `/dev/null` | terminal | pipe | Almost everything. Programs don't hold back output, streams stay separate, and prompts fail instead of waiting. |
+| `pty` | terminal | terminal | terminal | Programs that insist on a full terminal (`/dev/tty`, or a terminal on stdin or stderr). |
+| `pipes` | `/dev/null` | pipe | pipe | Programs that misbehave on a terminal, for example by redrawing the screen. Output may arrive late, in blocks. |
+
+- With `pty`, stdout and stderr are one stream, `pty` in JSON. It counts as `out`: `--stream out`
+  shows it and `--stream err` shows nothing. Nothing answers a prompt, so the command waits; use
+  `--stall` to notice.
+- With `hybrid` and `pty` the command gets `TERM=xterm-256color`, `PAGER=cat` and `GIT_PAGER=cat`
+  unless `--env` sets them. The terminal is 120 columns wide.
+- If the system provides no terminal, as in some sandboxes, `hybrid` runs as `pipes` and reports
+  have a warning; `pty` exits with 127.
+
+Why: [ADR 0014](../explanation/decisions/0014-stdout-is-a-terminal-by-default.md).
 
 ## `ow wait`
 
@@ -219,7 +239,7 @@ continue from. JSON:
   it.
 
 Lines of one stream are in order; between stdout and stderr, order is the order the supervisor
-read them in, which can differ from the order they were written (they are separate pipes).
+read them in, which can differ from the order they were written (they are read separately). With `--io pty` there is one stream, in order.
 
 ### Normalized view
 
@@ -369,6 +389,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
   "name": "build",
   "argv": ["make", "-j8"],
   "cwd": "/src/project",
+  "io": "hybrid",
   "fired": "exit",
   "timeout_s": 540,
   "state": "exited",
@@ -396,6 +417,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `match` | `wait` only, for `match` and `fail_match`: the line and the cursor after it ([matching](#matching)). |
 | `likely_prompt` | `wait` only, for `stall`: the last line looks like a prompt ([stall](#stall)). |
 | `timeout_s` | `wait` only: the timeout used, in seconds; `null` for `--timeout none`. |
+| `io` | How the command is connected ([I/O modes](#io-modes)): `pipes` if `hybrid` got no terminal. |
 | `state` | `starting`, `running`, `exited` or `lost` ([job directory](job-directory.md#job-state)). |
 | `draining` | The command exited but output is still open or processes are left. |
 | `pid` | The command's process id. |

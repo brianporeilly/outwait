@@ -38,6 +38,9 @@ echo '.outwait/' >> .gitignore
 Set the variable where Codex's shell picks it up (your shell profile, or Codex's environment
 settings), or add to the instructions: "Prefix `ow` commands with `OUTWAIT_DIR=.outwait`."
 
+If the sandbox also forbids pseudo-terminals, jobs still run, with a warning that their output may
+arrive late. Add `--io pipes` to the instruction's `ow run` to accept that without the warning.
+
 ## Check it works
 
 1. Ask Codex to "start `sleep 30 && echo done` with outwait, then check on it".

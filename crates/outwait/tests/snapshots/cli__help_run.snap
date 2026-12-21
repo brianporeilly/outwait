@@ -13,6 +13,7 @@ Options:
       --name <NAME>              Name the job; its id becomes NAME-1, NAME-2, ...
       --env <KEY=VALUE>          Set a variable for the command (repeatable)
       --cwd <DIR>                Working directory for the command (default: the current one)
+      --io <MODE>                How to connect the command: `hybrid` gives it a terminal on stdout and a pipe on stderr, `pty` one terminal for everything, `pipes` no terminal [default: hybrid] [possible values: hybrid, pty, pipes]
       --reap[=<GRACE>]           Stop processes the command leaves behind, GRACE after it exits (default 5s)
       --max-log <SIZE>           Size cap of the output log (for example 256M); the start and the newest output are kept
       --wait                     Wait for the command to exit and report as `outwait wait` does (`--until`, `--fail-on` and `--stall` wait too)
