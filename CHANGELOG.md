@@ -42,3 +42,5 @@ All notable changes to this project are documented here. The format follows
   `--stream`, `--since`, `--timeout`, the `read` display options and JSON Lines output. `wait` and
   `watch` notice new output through inotify (Linux) or kqueue (macOS), or by polling elsewhere and
   with `OUTWAIT_POLL=1` (ADR 0009).
+- How-to guides for using outwait from Claude Code, Codex and Strands-based harnesses, and a
+  shared block of agent instructions.
