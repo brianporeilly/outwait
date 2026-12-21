@@ -11,5 +11,8 @@ Task-oriented steps for a reader who knows what they want to do.
 
 ## Using outwait
 
-None yet. Planned: integrating outwait with agent harnesses (Claude Code, Codex, Strands-based
-harnesses), one guide per harness.
+- [Use outwait from Claude Code](integrate-with-claude-code.md)
+- [Use outwait from Codex](integrate-with-codex.md)
+- [Use outwait from a Strands-based harness](integrate-with-strands.md)
+
+Each one uses the shared [agent instructions](../reference/agent-instructions.md).

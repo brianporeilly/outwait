@@ -2,6 +2,8 @@
 
 Exact, complete descriptions to look up while working.
 
+- [Agent instructions](agent-instructions.md): a block to paste into an agent's instructions so
+  it runs long commands through outwait.
 - [Conventions](conventions/README.md): rules for code, tests, CI, git and docs.
 - [CLI](cli.md): commands, flags, JSON replies and exit codes.
 - [Job directory](job-directory.md): where jobs live, ids, `meta.json`, `events.jsonl`,
