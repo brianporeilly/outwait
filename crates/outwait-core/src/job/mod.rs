@@ -8,7 +8,9 @@
 
 pub(crate) mod fsutil;
 mod ids;
+mod kill;
 mod records;
+pub(crate) mod tree;
 
 #[cfg(test)]
 mod tests;
@@ -22,8 +24,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 pub use ids::{MAX_NAME_LEN, validate_name};
+pub use kill::{KillOptions, KillReport, Signal, kill};
 pub use records::{
-    ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION, Meta,
+    ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION, KillRequest,
+    Lingering, Meta,
 };
 
 use crate::log::{LogError, WriterOptions};
@@ -49,6 +53,8 @@ pub mod files {
     pub const LOG: &str = "log";
     /// The supervisor's own diagnostics (its stderr).
     pub const SUPERVISOR_LOG: &str = "supervisor.log";
+    /// Written by `outwait kill` before it signals a running command.
+    pub const KILL: &str = "kill.json";
 }
 
 /// An error creating, starting or inspecting a job.
@@ -116,6 +122,12 @@ pub enum JobError {
         /// Why.
         message: String,
     },
+    /// The job's processes couldn't be listed (`/proc` on Linux, `ps` elsewhere).
+    #[error("cannot list processes: {source}")]
+    ProcessList {
+        /// The underlying error.
+        source: io::Error,
+    },
     /// The supervisor failed before the command started; the job is recorded as failed.
     #[error("job {id}: the supervisor failed: {message}")]
     SupervisorFailed {
@@ -141,6 +153,7 @@ impl JobError {
             Self::NotUtf8 { .. } => "not_utf8",
             Self::AlreadySupervised { .. } => "already_supervised",
             Self::Spawn { .. } => "spawn_failed",
+            Self::ProcessList { .. } => "process_list_failed",
             Self::SupervisorFailed { .. } => "supervisor_failed",
         }
     }
@@ -203,6 +216,9 @@ pub struct JobSpec {
     pub name: Option<String>,
     /// Log segment size and cap.
     pub log: WriterOptions,
+    /// With `Some`, stop processes the command leaves behind this long after it exits
+    /// (`--reap`).
+    pub reap: Option<Duration>,
 }
 
 impl JobSpec {
@@ -217,6 +233,7 @@ impl JobSpec {
             env: Vec::new(),
             name: None,
             log: WriterOptions::default(),
+            reap: None,
         }
     }
 }
@@ -235,8 +252,15 @@ pub enum JobState {
     Starting,
     /// The supervisor holds the lock: the command runs, or its output is still being drained.
     Running,
-    /// The job is over; `exit.json` says how.
-    Exited(ExitRecord),
+    /// The command is over; `exit.json` says how. While `draining`, the supervisor is still
+    /// recording output or waiting for processes the command left behind
+    /// ([ADR 0011](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0011-a-job-ends-twice.md)).
+    Exited {
+        /// How the command ended.
+        exit: ExitRecord,
+        /// Whether the supervisor is still running.
+        draining: bool,
+    },
     /// The supervisor is gone without recording an exit (it was killed or crashed).
     Lost,
 }
@@ -294,25 +318,78 @@ impl JobDir {
     ///
     /// Any error from [`JobDir::exit`], or [`JobError::Io`] for the lock file.
     pub fn state(&self) -> Result<JobState, JobError> {
-        if let Some(exit) = self.exit()? {
-            return Ok(JobState::Exited(exit));
-        }
+        let early_exit = self.exit()?;
+        let supervised = self.supervisor_alive()?;
+        let exit = match early_exit {
+            Some(exit) => Some(exit),
+            // The supervisor writes exit.json before it lets go of the lock, so look again
+            // now that the lock is free.
+            None if supervised == Some(false) => self.exit()?,
+            None => None,
+        };
+        Ok(match (exit, supervised) {
+            (Some(exit), supervised) => JobState::Exited {
+                exit,
+                draining: supervised == Some(true),
+            },
+            (None, None) => JobState::Starting,
+            (None, Some(true)) => JobState::Running,
+            (None, Some(false)) => JobState::Lost,
+        })
+    }
+
+    /// `Some(true)` while the supervisor holds the lock, `Some(false)` once it has let go,
+    /// `None` before it took it.
+    fn supervisor_alive(&self) -> Result<Option<bool>, JobError> {
         let path = self.file(files::LOCK);
         let lock = match File::open(&path) {
             Ok(lock) => lock,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(JobState::Starting),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(JobError::io(&path)(error)),
         };
         match lock.try_lock_shared() {
-            Err(TryLockError::WouldBlock) => Ok(JobState::Running),
+            Err(TryLockError::WouldBlock) => Ok(Some(true)),
             Err(TryLockError::Error(error)) => Err(JobError::io(&path)(error)),
-            Ok(()) => {
-                drop(lock);
-                // The supervisor writes exit.json before it lets go of the lock, so look again
-                // now that the lock is free.
-                Ok(self.exit()?.map_or(JobState::Lost, JobState::Exited))
-            }
+            Ok(()) => Ok(Some(false)),
         }
+    }
+
+    /// Reads `events.jsonl`, skipping lines it can't parse: event types from newer versions,
+    /// and a last line that is still being written.
+    ///
+    /// # Errors
+    ///
+    /// [`JobError::Io`], except that a missing file reads as no events.
+    pub fn events(&self) -> Result<Vec<Event>, JobError> {
+        let path = self.file(files::EVENTS);
+        let text = match std::fs::read(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(JobError::io(&path)(error)),
+        };
+        Ok(text
+            .split(|&byte| byte == b'\n')
+            .filter_map(|line| serde_json::from_slice::<EventLine>(line).ok())
+            .filter(|line| line.v == JOB_SCHEMA_VERSION)
+            .map(|line| line.event)
+            .collect())
+    }
+
+    /// The command's and the supervisor's process ids, from the `started` event; `None` if
+    /// the command never started.
+    ///
+    /// # Errors
+    ///
+    /// As [`JobDir::events`].
+    pub fn pids(&self) -> Result<Option<(u32, u32)>, JobError> {
+        Ok(self.events()?.into_iter().find_map(|event| match event {
+            Event::Started {
+                pid,
+                supervisor_pid,
+                ..
+            } => Some((pid, supervisor_pid)),
+            _ => None,
+        }))
     }
 
     /// Records a failure as the job's exit, unless an exit is already recorded.
@@ -386,6 +463,9 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
         segment_size: spec.log.segment_size,
         max_log: spec.log.max_log,
         created_unix_ms: fsutil::now_unix_ms(),
+        reap_after_ms: spec
+            .reap
+            .map(|after| u64::try_from(after.as_millis()).unwrap_or(u64::MAX)),
     };
     fsutil::write_json_atomic(&path.join(files::META), &meta)?;
     Ok(JobDir { path })

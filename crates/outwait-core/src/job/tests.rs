@@ -155,7 +155,13 @@ fn state_follows_the_lock_and_the_exit_record() {
     let exit = dir
         .record_failure(ErrorInfo::new("x", "y"), Duration::ZERO)
         .unwrap();
-    assert_eq!(dir.state().unwrap(), JobState::Exited(exit));
+    assert_eq!(
+        dir.state().unwrap(),
+        JobState::Exited {
+            exit,
+            draining: false
+        }
+    );
 }
 
 #[test]
@@ -180,7 +186,13 @@ fn supervises_a_command_to_its_exit() {
     assert_eq!(exit.signal, None);
     assert_eq!(exit.error, None);
     assert_eq!(dir.exit().unwrap(), Some(exit.clone()));
-    assert_eq!(dir.state().unwrap(), JobState::Exited(exit));
+    assert_eq!(
+        dir.state().unwrap(),
+        JobState::Exited {
+            exit,
+            draining: false
+        }
+    );
 
     let Handshake::Running { pid } = handshake else {
         panic!("unexpected handshake {handshake:?}")
@@ -200,6 +212,7 @@ fn supervises_a_command_to_its_exit() {
 
     let events = events(&dir);
     assert!(matches!(events[0], Event::Started { pid: p, .. } if p == pid));
+    assert!(matches!(events[2], Event::Drained { .. }));
     assert!(matches!(
         events[1],
         Event::Exited {
@@ -209,7 +222,8 @@ fn supervises_a_command_to_its_exit() {
             ..
         }
     ));
-    assert_eq!(events.len(), 2);
+    assert_eq!(events.len(), 3);
+    assert_eq!(exit_lingering(&dir), None);
     assert_eq!(
         file_names(&dir),
         ["events.jsonl", "exit.json", "lock", "log", "meta.json"]
@@ -226,8 +240,17 @@ fn records_a_command_that_cannot_start() {
     assert_eq!(error.code, "spawn_failed");
     assert_eq!(exit.exit_code, None);
     assert_eq!(handshake, Handshake::Failed { error });
-    assert_eq!(dir.state().unwrap(), JobState::Exited(exit));
-    assert!(matches!(events(&dir)[..], [Event::Exited { .. }]));
+    assert_eq!(
+        dir.state().unwrap(),
+        JobState::Exited {
+            exit,
+            draining: false
+        }
+    );
+    assert!(matches!(
+        events(&dir)[..],
+        [Event::Exited { .. }, Event::Drained { .. }]
+    ));
 }
 
 #[test]
@@ -265,4 +288,8 @@ fn file_names(dir: &JobDir) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn exit_lingering(dir: &JobDir) -> Option<Lingering> {
+    dir.exit().unwrap().unwrap().lingering
 }

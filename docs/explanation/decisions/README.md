@@ -16,3 +16,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0008](0008-conventional-commits-and-semver.md) | Conventional Commits and Semantic Versioning | Accepted |
 | [0009](0009-follow-logs-with-inotify-kqueue-and-polling.md) | Follow logs with inotify, kqueue and polling | Accepted |
 | [0010](0010-output-log-format-v1.md) | Output log format, version 1 | Accepted |
+| [0011](0011-a-job-ends-twice.md) | A job ends twice: when its command exits, and when it is drained | Accepted |

@@ -42,6 +42,10 @@ pub struct Meta {
     pub max_log: u64,
     /// When the job was created, in milliseconds since the Unix epoch.
     pub created_unix_ms: u64,
+    /// With `--reap`: how long after the command exits to stop the processes it left behind,
+    /// in milliseconds. `None` reports them without stopping them.
+    #[serde(default)]
+    pub reap_after_ms: Option<u64>,
 }
 
 /// `exit.json`: how the job ended. Its presence means the job is over.
@@ -62,6 +66,23 @@ pub struct ExitRecord {
     pub ended_unix_ms: u64,
     /// Why the job ended without the command running to completion, if it did.
     pub error: Option<ErrorInfo>,
+    /// What the command left behind when it exited, if anything.
+    #[serde(default)]
+    pub lingering: Option<Lingering>,
+    /// Whether `outwait kill` stopped the command.
+    #[serde(default)]
+    pub killed: bool,
+}
+
+/// Processes and output still open when the command exited
+/// ([ADR 0011](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0011-a-job-ends-twice.md)).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Lingering {
+    /// Process ids of the job's processes still running, sorted.
+    pub pids: Vec<u32>,
+    /// Whether something still held the command's stdout or stderr open.
+    pub output_open: bool,
 }
 
 impl ExitRecord {
@@ -75,6 +96,8 @@ impl ExitRecord {
             elapsed_ms: millis(elapsed),
             ended_unix_ms,
             error: None,
+            lingering: None,
+            killed: false,
         }
     }
 
@@ -87,6 +110,8 @@ impl ExitRecord {
             elapsed_ms: millis(elapsed),
             ended_unix_ms,
             error: Some(error),
+            lingering: None,
+            killed: false,
         }
     }
 }
@@ -139,6 +164,8 @@ pub enum Event {
         unix_ms: u64,
         /// Process id of the command, also its process group id.
         pid: u32,
+        /// Process id of the supervisor.
+        supervisor_pid: u32,
     },
     /// The supervisor couldn't write output to the log; output from here on is lost.
     LogError {
@@ -157,7 +184,40 @@ pub enum Event {
         signal: Option<i32>,
         /// See [`ExitRecord::error`].
         error: Option<ErrorInfo>,
+        /// See [`ExitRecord::lingering`].
+        #[serde(default)]
+        lingering: Option<Lingering>,
+        /// See [`ExitRecord::killed`].
+        #[serde(default)]
+        killed: bool,
     },
+    /// With `--reap`, the supervisor signalled the processes the command left behind.
+    Reaped {
+        /// When, in milliseconds since the Unix epoch.
+        unix_ms: u64,
+        /// The signal number sent.
+        signal: i32,
+        /// The processes signalled.
+        pids: Vec<u32>,
+    },
+    /// The output is closed and no process of the job is left: the job is completely over.
+    /// Always the last line.
+    Drained {
+        /// When, in milliseconds since the Unix epoch.
+        unix_ms: u64,
+    },
+}
+
+/// `kill.json`: written by `outwait kill` before it signals a job whose command is running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct KillRequest {
+    /// Schema version, [`JOB_SCHEMA_VERSION`].
+    pub v: u32,
+    /// The first signal sent.
+    pub signal: i32,
+    /// When, in milliseconds since the Unix epoch.
+    pub unix_ms: u64,
 }
 
 /// An [`Event`] with its schema version, as written to the file.

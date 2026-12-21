@@ -20,3 +20,8 @@ All notable changes to this project are documented here. The format follows
   and the per-job supervisor, which runs a command detached with stdout and stderr on pipes and
   records its output and exit. Not reachable from the CLI yet, apart from the internal
   `__supervise` subcommand.
+- A job ends twice (ADR 0011): its exit is recorded when the command exits, with any processes
+  or open output it left behind (`lingering`), and it is `drained` once the output is closed and
+  no process is left. The supervisor is a child subreaper on Linux. `--reap` (in the library so
+  far) stops leftovers after a grace period, and `job::kill` stops a job's processes with a
+  signal and then `SIGKILL`.

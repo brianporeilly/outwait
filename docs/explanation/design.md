@@ -69,6 +69,12 @@ caller ──> ow run ... ──re-exec + setsid──────────> 
 - **Liveness.** The supervisor holds an `flock` on `<id>/lock` for its whole
   life. Lock free + no `exit.json` ⇒ state `lost` (supervisor died), never
   "running forever".
+- **A job ends twice.** `exit.json` is written when the command exits, with any
+  processes or open output it left behind (`lingering`), so `wait` never hangs
+  on leaked processes. The supervisor keeps recording until the output closes and
+  no process of the job is left (`drained`). Leftovers are reported, not killed;
+  `--reap` and `ow kill` stop them
+  ([ADR 0011](decisions/0011-a-job-ends-twice.md)).
 - **Following the log.** Readers use inotify (Linux) / kqueue (macOS) with a
   polling fallback; events are only hints, and readers never sleep more than
   250 ms ([ADR 0009](decisions/0009-follow-logs-with-inotify-kqueue-and-polling.md)).
@@ -196,7 +202,7 @@ process I started finished". So:
 - **Strands / custom harnesses:** an adapter runs `wait`/`watch` in a thread
   and injects events into the loop.
 - **Anything:** every job writes `events.jsonl` (`started`, `matched`,
-  `stalled`, `exited`, `killed`); `--on-event 'cmd'` runs a hook (ntfy,
+  `stalled`, `exited`, `reaped`, `drained`); `--on-event 'cmd'` runs a hook (ntfy,
   notify-send, webhook) with the event JSON on stdin.
 
 ### Stall and prompt detection
@@ -212,7 +218,7 @@ ow run   [--name N] [--io hybrid|pty|pipes] [--stdin null|pipe]
          [--color-env default|off|force] [--env K=V]... [--cwd DIR] [--cgroup]
          [--until RE] [--fail-on RE] [--stall DUR] [--timeout DUR]  # => run + wait
          [--wait]                                                   # => run + wait for exit
-         [--on-event CMD] [--max-log SIZE] [--json] -- CMD ARGS...
+         [--reap[=GRACE]] [--on-event CMD] [--max-log SIZE] [--json] -- CMD ARGS...
 
 ow wait   <id> [--until RE] [--fail-on RE] [--stall DUR] [--timeout DUR]
                [--probe CMD --probe-every DUR] [--since CURSOR|--since-last] [--tail N]
@@ -227,6 +233,10 @@ ow rerun  <id>            # same command, cwd, env overrides, options
 ow gc     [--older-than 7d] [--keep N]
 ```
 
+When a command exits but leaves processes or open output behind, `lingering`
+is in every reply that reports the exit, and human output prints a warning
+naming the processes and `ow kill <id>` to stop them.
+
 Without `--until`/`--wait`, `run` returns immediately with the id.
 All commands accept `--json`; human output is the default on a TTY.
 
@@ -240,8 +250,9 @@ compatible; removing or changing a field bumps `v`.
   "v": 1,
   "id": "build-1",
   "fired": "exit|match|fail_match|stall|timeout|probe",
-  "state": "running|exited|killed|lost",
-  "exit_code": 0, "signal": null,
+  "state": "running|exited|lost", "draining": false,
+  "exit_code": 0, "signal": null, "killed": false,
+  "lingering": {"pids": [41301], "output_open": false},
   "elapsed_s": 312.4, "idle_s": 0.8,
   "bytes": {"out": 48211, "err": 912},
   "lines": {"out": 1204, "err": 17},
@@ -272,7 +283,9 @@ compatible; removing or changing a field bumps `v`.
   the daemon. Documented; possible per-runtime kill hooks later.
 - Some tools check `isatty(2)` or open `/dev/tty` directly; use `--io pty`.
 - PTY mode merges streams at the kernel level; stream filtering is unavailable.
-- macOS: no subreaper/cgroups — process-group kill only. Windows (ConPTY): later.
+- macOS: no subreaper/cgroups. Leftover processes are tracked through the
+  process group and the command's descendants only, so one that leaves the group
+  and is re-parented to `launchd` is missed. Windows (ConPTY): later.
 
 ## 8. Implementation plan
 
