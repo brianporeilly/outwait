@@ -27,6 +27,9 @@ pub struct Line {
     /// The line has no newline yet: the command is still writing it, the job ended without one,
     /// or a byte limit cut the read short.
     pub partial: bool,
+    /// The cursor just past the record that holds the line's last byte: reading from here
+    /// continues after this line (and whatever else that record held).
+    pub end: u64,
 }
 
 /// Which streams to include.
@@ -358,6 +361,66 @@ fn scan(log_dir: &Path, since: u64, mut visit: impl FnMut(Item)) -> Result<u64, 
     Ok(cursor)
 }
 
+/// Follows a log as it grows: each [`Follower::poll`] reads what was added since the last one
+/// and emits the lines it completed.
+#[derive(Debug)]
+pub struct Follower {
+    reader: LogReader,
+    cursor: u64,
+    lines: Assembler,
+}
+
+impl Follower {
+    /// Starts following the log in `log_dir` at `since` (0: the start). A cursor in the middle
+    /// of a line makes the first line a fragment.
+    #[must_use]
+    pub fn new(log_dir: &Path, since: u64) -> Self {
+        Self {
+            reader: LogReader::new(log_dir),
+            cursor: since,
+            lines: Assembler::default(),
+        }
+    }
+
+    /// Reads everything added since the last poll and emits each line it completes, from every
+    /// stream. Returns whether any output was read. A log that doesn't exist yet has none.
+    ///
+    /// # Errors
+    ///
+    /// Errors from [`LogReader::read`].
+    pub fn poll(&mut self, mut emit: impl FnMut(Line)) -> Result<bool, LogError> {
+        let mut any = false;
+        while let Some(batch) = read_batch(&self.reader, self.cursor, SCAN_BATCH)? {
+            if batch.items.is_empty() {
+                break;
+            }
+            for item in batch.items {
+                match item {
+                    Item::Record(record) => {
+                        any |= record.stream != Stream::Meta;
+                        self.lines.push(&record, &mut emit);
+                    }
+                    Item::Omitted { .. } => {}
+                }
+            }
+            self.cursor = batch.next;
+        }
+        Ok(any)
+    }
+
+    /// The lines read so far that have no newline yet, marked partial.
+    #[must_use]
+    pub fn partials(&self) -> Vec<Line> {
+        self.lines.partials()
+    }
+
+    /// Where the next poll starts: the end of what has been read.
+    #[must_use]
+    pub fn cursor(&self) -> u64 {
+        self.cursor
+    }
+}
+
 /// One read; `None` if the log doesn't exist yet.
 fn read_batch(reader: &LogReader, cursor: u64, budget: usize) -> Result<Option<Batch>, LogError> {
     match reader.read(cursor, budget) {
@@ -373,7 +436,7 @@ fn read_batch(reader: &LogReader, cursor: u64, budget: usize) -> Result<Option<B
 #[derive(Debug, Default)]
 struct Assembler {
     /// Unfinished line per stream: stdout, stderr, pty.
-    pending: [Option<(Vec<u8>, u64)>; 3],
+    pending: [Option<(Vec<u8>, u64, u64)>; 3],
 }
 
 impl Assembler {
@@ -394,40 +457,48 @@ impl Assembler {
         while let Some(newline) = rest.iter().position(|&b| b == b'\n') {
             let mut text = self.pending[slot]
                 .take()
-                .map_or_else(Vec::new, |(text, _)| text);
+                .map_or_else(Vec::new, |(text, ..)| text);
             text.extend_from_slice(&rest[..newline]);
             emit(Line {
                 stream: record.stream,
                 text,
                 ts_ns: record.ts_ns,
                 partial: false,
+                end: record.end(),
             });
             rest = &rest[newline + 1..];
         }
         if !rest.is_empty() {
-            let pending = self.pending[slot].get_or_insert_with(|| (Vec::new(), 0));
+            let pending = self.pending[slot].get_or_insert_with(|| (Vec::new(), 0, 0));
             pending.0.extend_from_slice(rest);
             pending.1 = record.ts_ns;
+            pending.2 = record.end();
         }
     }
 
-    /// Emits unfinished lines as partial, in timestamp order.
-    fn finish(self, emit: &mut impl FnMut(Line)) {
+    /// The unfinished lines, marked partial, in timestamp order.
+    fn partials(&self) -> Vec<Line> {
         let mut rest: Vec<Line> = self
             .pending
-            .into_iter()
+            .iter()
             .zip([Stream::Stdout, Stream::Stderr, Stream::Pty])
             .filter_map(|(pending, stream)| {
-                pending.map(|(text, ts_ns)| Line {
+                pending.as_ref().map(|(text, ts_ns, end)| Line {
                     stream,
-                    text,
-                    ts_ns,
+                    text: text.clone(),
+                    ts_ns: *ts_ns,
                     partial: true,
+                    end: *end,
                 })
             })
             .collect();
         rest.sort_by_key(|line| line.ts_ns);
-        rest.into_iter().for_each(emit);
+        rest
+    }
+
+    /// Emits unfinished lines as partial, in timestamp order.
+    fn finish(self, emit: &mut impl FnMut(Line)) {
+        self.partials().into_iter().for_each(emit);
     }
 }
 
@@ -461,6 +532,37 @@ mod tests {
     }
 
     use Stream::{Stderr as E, Stdout as O};
+
+    #[test]
+    fn follower_reads_what_was_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut follower = Follower::new(dir.path(), 0);
+        let mut seen = Vec::new();
+        // No log yet.
+        assert!(!follower.poll(|line| seen.push(line)).unwrap());
+
+        let mut writer = LogWriter::create(dir.path(), WriterOptions::default()).unwrap();
+        writer.append(O, 1, b"one\ntw").unwrap();
+        writer.append(E, 2, b"err").unwrap();
+        assert!(follower.poll(|line| seen.push(line)).unwrap());
+        assert_eq!(texts(&seen), [(O, "one".into(), false)]);
+        assert_eq!(
+            texts(&follower.partials()),
+            [(O, "tw".into(), true), (E, "err".into(), true)]
+        );
+
+        writer.append(O, 3, b"o\n").unwrap();
+        seen.clear();
+        assert!(follower.poll(|line| seen.push(line)).unwrap());
+        assert_eq!(texts(&seen), [(O, "two".into(), false)]);
+        // The cursor is past the record that ended the line.
+        assert_eq!(seen[0].end, follower.cursor());
+        assert_eq!(texts(&follower.partials()), [(E, "err".into(), true)]);
+
+        seen.clear();
+        assert!(!follower.poll(|line| seen.push(line)).unwrap());
+        assert_eq!(seen, []);
+    }
 
     #[test]
     fn reassembles_lines_per_stream() {

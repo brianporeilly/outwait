@@ -34,3 +34,7 @@ All notable changes to this project are documented here. The format follows
   show their final state, escape sequences other than colors are removed, colors are kept only on
   a terminal (`--color`, `NO_COLOR`, `CLICOLOR_FORCE`), and lines over 2000 characters are cut
   (`--max-line`). `read --raw` shows the output as recorded, and `read --ts` adds timestamps.
+- Wait conditions: `ow wait` and `ow run` take `--until REGEX` (exit 0), `--fail-on REGEX` (exit 1)
+  and `--stall DURATION` (exit 124, with `likely_prompt`), matched on the normalized output from
+  `--since CURSOR`; the report gives the matching line and the cursor after it (ADR 0013). `run`
+  waits when given any of them.

@@ -22,6 +22,7 @@ path = "src/bin/ow.rs"
 [dependencies]
 outwait-core = { workspace = true }
 clap = { workspace = true }
+regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
