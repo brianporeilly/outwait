@@ -4,6 +4,7 @@
 //! [CLI reference](https://github.com/brianporeilly/outwait/blob/main/docs/reference/cli.md).
 
 mod cmd;
+mod display;
 mod report;
 mod units;
 

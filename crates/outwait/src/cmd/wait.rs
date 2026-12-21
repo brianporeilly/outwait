@@ -8,6 +8,7 @@ use clap::Args;
 use outwait_core::job::{JobDir, JobState};
 
 use crate::Failure;
+use crate::display::ColorChoice;
 use crate::report::{Fired, Report};
 use crate::units::parse_duration;
 
@@ -113,7 +114,7 @@ pub(crate) fn wait_and_report(
     if json {
         report.print_json(&mut out)?;
     } else {
-        report.print_human(&mut out, &mut err)?;
+        report.print_human(&mut out, &mut err, ColorChoice::Auto.resolve(false))?;
         if fired == Fired::Timeout {
             let id = &report.id;
             let default = if options.timeout.is_none() {

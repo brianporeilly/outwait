@@ -3,15 +3,20 @@
 use std::io::Write;
 
 use clap::{Args, ValueEnum};
-use outwait_core::job::files;
+use outwait_core::job::{Event, files};
 use outwait_core::view::{self, Range, Streams};
 use serde::Serialize;
 
 use crate::Failure;
+use crate::display::{ColorChoice, MAX_LINE_CHARS, Render, Stamper, TsChoice};
 use crate::report::JsonLine;
 use crate::units::{format_size, parse_size};
 
-/// Print a job's output, as recorded (escapes and `\r` are not cleaned up yet).
+/// Print a job's output, as a terminal would show it.
+///
+/// Progress lines redrawn with `\r` show their final state, escape sequences other than colors
+/// are removed, colors are kept only on a terminal, and very long lines are cut. `--raw` prints
+/// the output as recorded.
 #[derive(Debug, Args)]
 pub(crate) struct ReadArgs {
     /// Job id, or a name for that name's latest job.
@@ -31,6 +36,18 @@ pub(crate) struct ReadArgs {
     /// Stop after about this much output (0: no limit); continue with `--since`.
     #[arg(long, value_name = "SIZE", default_value = "256K", value_parser = parse_size)]
     max_bytes: u64,
+    /// Print the output as recorded: no `\r` handling, every escape sequence kept, no cut lines.
+    #[arg(long, conflicts_with_all = ["color", "max_line"])]
+    raw: bool,
+    /// Keep colors and styles: `auto` keeps them on a terminal, unless `NO_COLOR` is set.
+    #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
+    /// Cut lines longer than N characters (0: no limit).
+    #[arg(long, value_name = "N", default_value_t = MAX_LINE_CHARS)]
+    max_line: usize,
+    /// Put a timestamp before each line (human output; JSON lines always have `ts_s`).
+    #[arg(long, value_enum, default_value_t = TsChoice::None)]
+    ts: TsChoice,
     /// Print one JSON object.
     #[arg(long)]
     pub(crate) json: bool,
@@ -68,13 +85,18 @@ pub(crate) fn read(args: &ReadArgs) -> Result<u8, Failure> {
     };
     let max_bytes = usize::try_from(args.max_bytes).unwrap_or(usize::MAX);
     let read = view::read(&dir.file(files::LOG), args.since, range, streams, max_bytes)?;
+    let render = Render::new(args.raw, args.color.resolve(args.json), args.max_line);
 
     let mut out = std::io::stdout().lock();
     if args.json {
         let reply = Reply {
             v: 1,
             id: &id,
-            lines: read.lines.iter().map(JsonLine::new).collect(),
+            lines: read
+                .lines
+                .iter()
+                .map(|line| JsonLine::new(line, &render))
+                .collect(),
             cursor: read.next,
             truncated: read.truncated,
             omitted_bytes: read.omitted_bytes,
@@ -83,9 +105,24 @@ pub(crate) fn read(args: &ReadArgs) -> Result<u8, Failure> {
         writeln!(out)?;
         return Ok(crate::exit::SUCCESS);
     }
+    let start_unix_ms = dir
+        .events()?
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Started { unix_ms, .. } => Some(unix_ms),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let mut stamper = Stamper::new(args.ts, start_unix_ms);
     for line in &read.lines {
-        out.write_all(&line.text)?;
-        out.write_all(b"\n")?;
+        out.write_all(stamper.prefix(line.ts_ns).as_bytes())?;
+        if args.raw {
+            // Exactly as recorded, invalid UTF-8 included.
+            out.write_all(&line.text)?;
+            out.write_all(b"\n")?;
+        } else {
+            writeln!(out, "{}", render.text(line))?;
+        }
     }
     let mut err = std::io::stderr().lock();
     if read.omitted_bytes > 0 {

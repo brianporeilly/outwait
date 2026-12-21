@@ -30,3 +30,7 @@ All notable changes to this project are documented here. The format follows
   timeout, 125 for an outwait failure, 127 when the command couldn't start and 128+N for signal N.
 - `ow wait` and `ow run --wait` give up after 9 minutes by default, under common agent tool-call
   limits; `--timeout none` waits without a limit.
+- `ow read` and the tail of `ow wait` show the normalized view: progress lines redrawn with `\r`
+  show their final state, escape sequences other than colors are removed, colors are kept only on
+  a terminal (`--color`, `NO_COLOR`, `CLICOLOR_FORCE`), and lines over 2000 characters are cut
+  (`--max-line`). `read --raw` shows the output as recorded, and `read --ts` adds timestamps.

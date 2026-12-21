@@ -21,7 +21,7 @@ pub(crate) fn status(args: &StatusArgs) -> Result<u8, Failure> {
     if args.json {
         report.print_json(&mut out)?;
     } else {
-        report.print_human(&mut out, &mut err)?;
+        report.print_human(&mut out, &mut err, false)?;
     }
     Ok(crate::exit::SUCCESS)
 }
