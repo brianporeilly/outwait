@@ -120,8 +120,9 @@ pub struct KillReport {
 ///
 /// # Errors
 ///
-/// Errors reading the job directory or writing `kill.json`. Failing to signal a process is not
-/// an error; it shows in [`KillReport::remaining`].
+/// Errors reading the job directory or writing `kill.json`, and [`JobError::ProcessList`] if
+/// the job's processes can't be listed. Failing to signal a process is not an error; it shows
+/// in [`KillReport::remaining`].
 pub fn kill(dir: &JobDir, options: &KillOptions) -> Result<KillReport, JobError> {
     let state = dir.state()?;
     let supervisor_alive = match &state {
@@ -138,11 +139,18 @@ pub fn kill(dir: &JobDir, options: &KillOptions) -> Result<KillReport, JobError>
         return Ok(KillReport::default());
     };
     let supervisor = supervisor_alive.then_some(supervisor);
-    let members = || tree::members(command, supervisor).unwrap_or_default();
-
     let mut report = KillReport {
-        signalled: members(),
+        signalled: tree::members(command, supervisor)
+            .map_err(|source| JobError::ProcessList { source })?,
         ..KillReport::default()
+    };
+    // While waiting, a failed listing counts as "still there", so it ends in `remaining`
+    // rather than in a false all-clear.
+    let last = std::cell::RefCell::new(report.signalled.clone());
+    let members = || {
+        let now = tree::members(command, supervisor).unwrap_or_else(|_| last.borrow().clone());
+        last.replace(now.clone());
+        now
     };
     if report.signalled.is_empty() {
         return Ok(report);

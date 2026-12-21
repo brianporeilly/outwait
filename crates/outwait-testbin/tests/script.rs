@@ -90,3 +90,36 @@ fn background_steps_outlive_the_parent_and_share_its_output() {
         .expect("reads");
     assert_eq!(stdout, "early\nlate\n");
 }
+
+#[test]
+fn ignores_a_signal() {
+    use std::io::BufRead;
+
+    let dir = tempfile::tempdir().expect("creates temp dir");
+    let go = dir.path().join("go");
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("outwait-testbin"))
+        .args([
+            "ignore:TERM".to_owned(),
+            "out:ready".to_owned(),
+            format!("await:{}", go.display()),
+            "out:alive".to_owned(),
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("fixture runs");
+    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("piped"));
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("reads");
+    assert_eq!(line, "ready\n");
+
+    // TERM arrives while the fixture waits for `go`; had it not been ignored, the fixture would
+    // die before it could see `go` and print `alive`.
+    let pid =
+        rustix::process::Pid::from_raw(i32::try_from(child.id()).expect("fits")).expect("nonzero");
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("signals");
+    std::fs::write(&go, "").expect("creates go");
+    line.clear();
+    stdout.read_line(&mut line).expect("reads");
+    assert_eq!(line, "alive\n");
+    assert!(child.wait().expect("waits").success());
+}

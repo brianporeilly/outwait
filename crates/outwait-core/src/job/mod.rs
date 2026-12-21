@@ -122,6 +122,12 @@ pub enum JobError {
         /// Why.
         message: String,
     },
+    /// The job's processes couldn't be listed (`/proc` on Linux, `ps` elsewhere).
+    #[error("cannot list processes: {source}")]
+    ProcessList {
+        /// The underlying error.
+        source: io::Error,
+    },
     /// The supervisor failed before the command started; the job is recorded as failed.
     #[error("job {id}: the supervisor failed: {message}")]
     SupervisorFailed {
@@ -147,6 +153,7 @@ impl JobError {
             Self::NotUtf8 { .. } => "not_utf8",
             Self::AlreadySupervised { .. } => "already_supervised",
             Self::Spawn { .. } => "spawn_failed",
+            Self::ProcessList { .. } => "process_list_failed",
             Self::SupervisorFailed { .. } => "supervisor_failed",
         }
     }

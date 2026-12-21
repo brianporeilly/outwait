@@ -131,25 +131,3 @@ pub(crate) fn alive(pid: u32) -> bool {
     }
     true
 }
-
-/// Whether the process is stopped (by `SIGSTOP`).
-pub(crate) fn stopped(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit_once(')')
-                .is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
-        })
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .is_ok_and(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .starts_with('T')
-            })
-    }
-}

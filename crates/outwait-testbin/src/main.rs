@@ -10,7 +10,8 @@
 //! | `exit:CODE` | exit immediately with `CODE` (0 to 255) |
 //! | `cwd:` | write the working directory and a newline to stdout |
 //! | `env:NAME` | write the value of variable `NAME` (empty if unset) and a newline to stdout |
-//! | `signal:NAME` | send itself `TERM`, `KILL`, `INT`, `HUP` or `STOP` |
+//! | `signal:NAME` | send itself `TERM`, `KILL`, `INT` or `HUP` |
+//! | `ignore:NAME` | survive `TERM`, `INT` or `HUP` from now on (only `SIGKILL` ends it) |
 //! | `bg:STEPS` | start a copy of itself running `STEPS` (separated by `,`) in the background, sharing stdout and stderr, and don't wait for it |
 //! | `bg-quiet:STEPS` | the same, with stdin, stdout and stderr on `/dev/null` |
 //! | `setsid:` | start a new session (leave the process group) |
@@ -43,6 +44,7 @@ enum Step {
     Cwd,
     Env(String),
     Signal(Signal),
+    Ignore(i32),
     Background { steps: Vec<String>, quiet: bool },
     Setsid,
     Await(PathBuf),
@@ -89,6 +91,12 @@ fn run(steps: &[Step]) -> io::Result<u8> {
                 rustix::process::kill_process(rustix::process::getpid(), *signal)?;
                 // Delivery to ourselves is immediate for these signals; this is a backstop.
                 thread::sleep(Duration::from_secs(10));
+            }
+            Step::Ignore(signal) => {
+                // A registered handler replaces the default action (terminating); the flag
+                // itself is never read.
+                let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                signal_hook::flag::register(*signal, flag)?;
             }
             Step::Background { steps, quiet } => {
                 let mut command = Command::new(std::env::current_exe()?);
@@ -152,10 +160,13 @@ fn parse_step(arg: &str) -> Result<Step, String> {
             "KILL" => Ok(Step::Signal(Signal::KILL)),
             "INT" => Ok(Step::Signal(Signal::INT)),
             "HUP" => Ok(Step::Signal(Signal::HUP)),
-            "STOP" => Ok(Step::Signal(Signal::STOP)),
-            _ => Err(format!(
-                "`signal:{value}` needs TERM, KILL, INT, HUP or STOP"
-            )),
+            _ => Err(format!("`signal:{value}` needs TERM, KILL, INT or HUP")),
+        },
+        "ignore" => match value {
+            "TERM" => Ok(Step::Ignore(signal_hook::consts::SIGTERM)),
+            "INT" => Ok(Step::Ignore(signal_hook::consts::SIGINT)),
+            "HUP" => Ok(Step::Ignore(signal_hook::consts::SIGHUP)),
+            _ => Err(format!("`ignore:{value}` needs TERM, INT or HUP")),
         },
         "bg" | "bg-quiet" => {
             let steps: Vec<String> = value.split(',').map(str::to_owned).collect();
@@ -229,6 +240,10 @@ mod tests {
             })
         );
         assert_eq!(parse_step("setsid:"), Ok(Step::Setsid));
+        assert_eq!(
+            parse_step("ignore:TERM"),
+            Ok(Step::Ignore(signal_hook::consts::SIGTERM))
+        );
         assert_eq!(parse_step("await:/x"), Ok(Step::Await("/x".into())));
     }
 
@@ -247,6 +262,7 @@ mod tests {
         assert!(parse_step("env:").is_err());
         assert!(parse_step("signal:USR1").is_err());
         assert!(parse_step("bg:nope").is_err());
+        assert!(parse_step("ignore:KILL").is_err());
         assert!(parse_step("setsid:x").is_err());
         assert!(parse_step("await:").is_err());
     }

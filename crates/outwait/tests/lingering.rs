@@ -7,7 +7,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{
-    alive, event_names, output_text, spec, start, start_spec, stopped, wait_for, wait_for_drained,
+    alive, event_names, output_text, spec, start, start_spec, wait_for, wait_for_drained,
     wait_for_exit,
 };
 use outwait_core::job::{self, Event, KillOptions, KillReport, Signal};
@@ -109,9 +109,10 @@ fn kill_stops_a_running_command() {
 #[test]
 fn kill_escalates_to_sigkill_after_the_grace_period() {
     let state = tempfile::tempdir().unwrap();
-    // A stopped process doesn't act on SIGTERM, but SIGKILL still ends it.
-    let (started, _guard) = start(state.path(), &["signal:STOP"]);
-    wait_for("the command to stop", || stopped(started.pid).then_some(()));
+    let (started, _guard) = start(state.path(), &["ignore:TERM", "out:ready", "sleep:60000"]);
+    wait_for("output", || {
+        (output_text(&started.dir) == "ready\n").then_some(())
+    });
 
     let options = KillOptions::new(Signal::Term, Duration::from_millis(100));
     let report = job::kill(&started.dir, &options).unwrap();
