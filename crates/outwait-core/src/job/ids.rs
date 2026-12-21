@@ -55,6 +55,20 @@ pub(crate) fn allocate(jobs: &Path, name: Option<&str>) -> Result<(String, PathB
 
 /// One more than the highest `n` of existing `<name>-<n>` jobs, starting at 1.
 fn next_number(jobs: &Path, name: &str) -> Result<u64, JobError> {
+    Ok(highest_number(jobs, name)?.saturating_add(1))
+}
+
+/// The id of the latest `<name>-<n>` job (highest `n`), if there is one.
+pub(crate) fn latest(jobs: &Path, name: &str) -> Result<Option<String>, JobError> {
+    if !jobs.exists() {
+        return Ok(None);
+    }
+    let highest = highest_number(jobs, name)?;
+    Ok((highest > 0).then(|| format!("{name}-{highest}")))
+}
+
+/// The highest `n` of existing `<name>-<n>` jobs, or 0.
+fn highest_number(jobs: &Path, name: &str) -> Result<u64, JobError> {
     let entries = fs::read_dir(jobs).map_err(JobError::io(jobs))?;
     let mut highest = 0;
     for entry in entries {
@@ -67,7 +81,7 @@ fn next_number(jobs: &Path, name: &str) -> Result<u64, JobError> {
             highest = highest.max(n);
         }
     }
-    Ok(highest.saturating_add(1))
+    Ok(highest)
 }
 
 /// `Some(n)` if `id` is `<name>-<n>`, with `n` written without leading zeros.
@@ -145,6 +159,24 @@ mod tests {
             ["build-1", "build-2", "build-11"]
         );
         assert!(second.1.is_dir());
+    }
+
+    #[test]
+    fn latest_of_a_name() {
+        let jobs = tempfile::tempdir().unwrap();
+        assert_eq!(latest(&jobs.path().join("missing"), "build").unwrap(), None);
+        assert_eq!(latest(jobs.path(), "build").unwrap(), None);
+        for id in ["build-1", "build-3", "build-2", "builder-9", "build-1-7"] {
+            fs::create_dir(jobs.path().join(id)).unwrap();
+        }
+        assert_eq!(
+            latest(jobs.path(), "build").unwrap().as_deref(),
+            Some("build-3")
+        );
+        assert_eq!(
+            latest(jobs.path(), "build-1").unwrap().as_deref(),
+            Some("build-1-7")
+        );
     }
 
     #[test]

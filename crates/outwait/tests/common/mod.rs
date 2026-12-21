@@ -115,19 +115,14 @@ pub(crate) fn event_names(dir: &JobDir) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether the process is alive (zombies count as gone).
+/// Whether the process exists. On Linux a zombie counts as existing, so this also checks that
+/// the supervisor reaped what it inherited.
 pub(crate) fn alive(pid: u32) -> bool {
-    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
-        return false;
-    };
-    if rustix::process::test_kill_process(pid).is_err() {
-        return false;
+    if cfg!(target_os = "linux") {
+        return Path::new(&format!("/proc/{pid}")).exists();
     }
-    // A zombie still accepts signals; on Linux, ask /proc.
-    #[cfg(target_os = "linux")]
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_pid())) {
-        let state = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
-        return !state.is_some_and(|rest| rest.starts_with('Z'));
-    }
-    true
+    i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }

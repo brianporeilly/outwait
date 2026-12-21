@@ -56,6 +56,33 @@ fn ow_is_an_alias_for_outwait() {
 }
 
 #[test]
-fn no_arguments_succeeds_quietly() {
-    assert_eq!(run("outwait", &[]), (0, String::new(), String::new()));
+fn no_arguments_prints_help() {
+    let (code, stdout, stderr) = run("outwait", &[]);
+    let (_, help, _) = run("outwait", &["--help"]);
+    assert_eq!((code, stdout, stderr), (0, help, String::new()));
+}
+
+/// Each subcommand's help is part of the CLI contract.
+#[test]
+fn subcommand_help() {
+    for command in ["run", "wait", "status", "read", "kill"] {
+        let (code, stdout, stderr) = run("outwait", &[command, "--help"]);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{command}");
+        insta::assert_snapshot!(format!("help_{command}"), stdout);
+    }
+}
+
+#[test]
+fn usage_errors_exit_with_125() {
+    let (code, stdout, stderr) = run("outwait", &["--bogus"]);
+    assert_eq!(code, 125);
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.starts_with("error: unexpected argument '--bogus'"),
+        "{stderr}"
+    );
+    // Wait options without `--wait` would be ignored, so they are refused.
+    let (code, _, stderr) = run("outwait", &["run", "--timeout", "1s", "true"]);
+    assert_eq!(code, 125);
+    assert!(stderr.contains("--wait"), "{stderr}");
 }

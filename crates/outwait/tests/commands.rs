@@ -1,0 +1,541 @@
+//! End to end through the CLI: `run`, `wait`, `status`, `read`, `kill`, their JSON and exit
+//! codes ([CLI reference](../../../docs/reference/cli.md)).
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use assert_cmd::Command;
+use outwait_core::job::{self, JobDir, KillOptions, Signal};
+use serde_json::Value;
+
+/// A state directory whose jobs are all killed when the test ends, pass or fail.
+struct State(tempfile::TempDir);
+
+impl State {
+    fn new() -> Self {
+        Self(tempfile::tempdir().expect("creates a temp dir"))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    /// `ow` with this state directory.
+    fn ow(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ow"));
+        command.env("OUTWAIT_DIR", self.path());
+        command
+    }
+
+    /// `ow run --name NAME [extra...] -- outwait-testbin STEPS...`; returns the job id.
+    fn run(&self, name: &str, extra: &[&str], steps: &[&str]) -> String {
+        let output = self
+            .ow()
+            .args(["run", "--name", name])
+            .args(extra)
+            .arg("--")
+            .arg(outwait_testbin::path())
+            .args(steps)
+            .output()
+            .expect("ow runs");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    }
+
+    /// `ow COMMAND --json ARGS...`, parsed; also returns the exit code.
+    fn json(&self, args: &[&str]) -> (Value, i32) {
+        let (command, rest) = args.split_first().expect("a subcommand");
+        let output = self
+            .ow()
+            .arg(command)
+            .arg("--json")
+            .args(rest)
+            .output()
+            .expect("ow runs");
+        let value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+        (value, output.status.code().expect("exited"))
+    }
+
+    fn dir(&self, id: &str) -> JobDir {
+        job::find(self.path(), id).expect("the job exists")
+    }
+
+    /// Polls `ow status --json` until `check` passes, for up to 10 seconds.
+    fn status_until(&self, id: &str, check: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let (status, _) = self.json(&["status", id]);
+            if check(&status) {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "timed out; last status {status}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        let Ok(entries) = std::fs::read_dir(self.path().join("jobs")) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let dir = JobDir::new(entry.path());
+            let _ = job::kill(&dir, &KillOptions::new(Signal::Kill, Duration::ZERO));
+        }
+    }
+}
+
+fn stdout(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+// ---- run ----
+
+#[test]
+fn run_prints_the_id_and_numbers_named_jobs() {
+    let state = State::new();
+    assert_eq!(state.run("build", &[], &["exit:0"]), "build-1");
+    assert_eq!(state.run("build", &[], &["exit:0"]), "build-2");
+}
+
+#[test]
+fn run_json_reports_the_job() {
+    let state = State::new();
+    let (reply, code) = state.json(&[
+        "run",
+        "--name",
+        "j",
+        "--",
+        outwait_testbin::path().to_str().unwrap(),
+        "exit:0",
+    ]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["v"], 1);
+    assert_eq!(reply["id"], "j-1");
+    assert_eq!(reply["state"], "running");
+    assert!(reply["pid"].as_u64().is_some());
+    assert_eq!(
+        Path::new(reply["dir"].as_str().unwrap()),
+        state.dir("j-1").path()
+    );
+}
+
+#[test]
+fn run_passes_env_and_cwd() {
+    let state = State::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let id = state.run(
+        "env",
+        &[
+            "--env",
+            "OW_TEST=yes",
+            "--cwd",
+            cwd.path().to_str().unwrap(),
+        ],
+        &["env:OW_TEST", "cwd:"],
+    );
+    state.ow().args(["wait", &id]).assert().success();
+    let output = state.ow().args(["read", &id]).output().unwrap();
+    let canonical = cwd.path().canonicalize().unwrap();
+    assert_eq!(stdout(&output), format!("yes\n{}\n", canonical.display()));
+}
+
+#[test]
+fn run_sets_the_log_cap() {
+    let state = State::new();
+    let id = state.run("cap", &["--max-log", "1M"], &["exit:0"]);
+    let meta = state.dir(&id).meta().unwrap();
+    assert_eq!(meta.max_log, 1 << 20);
+    assert_eq!(meta.segment_size, 64 << 10);
+}
+
+#[test]
+fn run_rejects_bad_usage_with_125() {
+    let state = State::new();
+    state.ow().arg("run").assert().code(125);
+    state
+        .ow()
+        .args(["run", "--max-log", "lots", "--", "x"])
+        .assert()
+        .code(125);
+    state
+        .ow()
+        .args(["run", "--env", "NOEQUALS", "--", "x"])
+        .assert()
+        .code(125);
+}
+
+#[test]
+fn run_reports_a_command_that_cannot_start_with_127() {
+    let state = State::new();
+    let output = state
+        .ow()
+        .args(["run", "--name", "bad", "--", "/no/such/program"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(127));
+    assert!(stderr(&output).contains("cannot run `/no/such/program`"));
+
+    let (reply, code) = state.json(&["run", "--name", "bad", "--", "/no/such/program"]);
+    assert_eq!(code, 127);
+    assert_eq!(reply["id"], "bad-2");
+    assert_eq!(reply["error"]["code"], "spawn_failed");
+}
+
+#[test]
+fn run_wait_reports_like_wait() {
+    let state = State::new();
+    let testbin = outwait_testbin::path();
+    let (reply, code) = state.json(&[
+        "run",
+        "--wait",
+        "--tail",
+        "1",
+        "--",
+        testbin.to_str().unwrap(),
+        "out:one",
+        "out:two",
+        "exit:4",
+    ]);
+    assert_eq!(code, 4);
+    assert_eq!(reply["fired"], "exit");
+    assert_eq!(reply["exit_code"], 4);
+    assert_eq!(reply["tail"][0]["text"], "two");
+
+    let (reply, code) = state.json(&["run", "--wait", "--", "/no/such/program"]);
+    assert_eq!(code, 127);
+    assert_eq!(reply["error"]["code"], "spawn_failed");
+    assert_eq!(reply["state"], "exited");
+}
+
+#[test]
+fn run_reap_stops_leftovers() {
+    let state = State::new();
+    let id = state.run("reap", &["--reap=50ms"], &["bg-quiet:sleep:60000"]);
+    let status = state.status_until(&id, |s| s["draining"] == false && s["state"] == "exited");
+    let pid = status["lingering"]["pids"][0].as_u64().unwrap();
+    assert!(
+        !Path::new(&format!("/proc/{pid}")).exists() || cfg!(not(target_os = "linux")),
+        "the leftover was stopped"
+    );
+    assert_eq!(status["warnings"], serde_json::json!([]));
+}
+
+// ---- wait ----
+
+#[test]
+fn wait_passes_the_exit_code_through() {
+    let state = State::new();
+    let id = state.run("code", &[], &["out:hi", "exit:3"]);
+    let output = state.ow().args(["wait", &id]).output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(
+        stdout(&output).starts_with(&format!("hi\n{id} exited with code 3 after ")),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn wait_json_has_the_envelope() {
+    let state = State::new();
+    let id = state.run("env", &[], &["out:a", "err:b", "out:c", "exit:0"]);
+    // stdout and stderr are separate pipes, so only the order within one stream is certain.
+    let (reply, code) = state.json(&["wait", &id, "--tail", "2"]);
+    assert_eq!(code, 0);
+    for key in [
+        "v",
+        "id",
+        "name",
+        "argv",
+        "cwd",
+        "fired",
+        "state",
+        "draining",
+        "pid",
+        "exit_code",
+        "signal",
+        "killed",
+        "error",
+        "lingering",
+        "elapsed_s",
+        "idle_s",
+        "bytes",
+        "lines",
+        "omitted_bytes",
+        "cursor",
+        "tail",
+        "warnings",
+    ] {
+        assert!(reply.get(key).is_some(), "missing {key} in {reply}");
+    }
+    assert_eq!(reply["v"], 1);
+    assert_eq!(reply["fired"], "exit");
+    assert_eq!(reply["state"], "exited");
+    assert_eq!(reply["bytes"], serde_json::json!({"out": 4, "err": 2}));
+    assert_eq!(reply["lines"], serde_json::json!({"out": 2, "err": 1}));
+    let tail = reply["tail"].as_array().unwrap();
+    assert_eq!(tail.len(), 2);
+    let c = tail
+        .iter()
+        .find(|line| line["text"] == "c")
+        .expect("c is among the last two");
+    assert_eq!(c["stream"], "out");
+    assert_eq!(c["partial"], false);
+    assert!(c["ts_s"].as_f64().is_some());
+}
+
+#[test]
+fn wait_times_out_with_124() {
+    let state = State::new();
+    let id = state.run("slow", &[], &["sleep:60000"]);
+    let (reply, code) = state.json(&["wait", &id, "--timeout", "100ms"]);
+    assert_eq!(code, 124);
+    assert_eq!(reply["fired"], "timeout");
+    assert_eq!(reply["state"], "running");
+}
+
+#[test]
+fn wait_reports_a_signal_as_128_plus_n() {
+    let state = State::new();
+    let id = state.run("sig", &[], &["signal:TERM"]);
+    let (reply, code) = state.json(&["wait", &id]);
+    assert_eq!(code, 143);
+    assert_eq!(reply["signal"], 15);
+    assert_eq!(reply["exit_code"], Value::Null);
+}
+
+#[test]
+fn wait_reports_a_lost_job_with_125() {
+    let state = State::new();
+    let id = state.run("lost", &[], &["sleep:60000"]);
+    let (_, supervisor) = state.dir(&id).pids().unwrap().unwrap();
+    let pid = rustix::process::Pid::from_raw(i32::try_from(supervisor).unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    let status = state.status_until(&id, |s| s["state"] == "lost");
+    assert!(status["warnings"][0].as_str().unwrap().contains("ow kill"));
+    let (reply, code) = state.json(&["wait", &id]);
+    assert_eq!(code, 125);
+    assert_eq!(reply["fired"], "lost");
+}
+
+#[test]
+fn wait_finds_a_name_s_latest_job() {
+    let state = State::new();
+    state.run("again", &[], &["exit:1"]);
+    state.run("again", &[], &["exit:2"]);
+    state.ow().args(["wait", "again"]).assert().code(2);
+    state.ow().args(["wait", "again-1"]).assert().code(1);
+}
+
+#[test]
+fn unknown_jobs_are_errors_with_125() {
+    let state = State::new();
+    for command in ["wait", "status", "read", "kill"] {
+        let output = state.ow().args([command, "nope"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(125), "{command}");
+        assert_eq!(stderr(&output), "outwait: no job `nope`\n");
+        let (reply, code) = state.json(&[command, "nope"]);
+        assert_eq!(code, 125);
+        assert_eq!(
+            reply,
+            serde_json::json!({"v": 1, "error": {"code": "job_not_found", "message": "no job `nope`"}})
+        );
+    }
+    state.ow().args(["status", "../etc"]).assert().code(125);
+}
+
+// ---- status ----
+
+#[test]
+fn status_warns_about_leftovers() {
+    let state = State::new();
+    let id = state.run("left", &[], &["bg-quiet:sleep:60000", "exit:0"]);
+    state.ow().args(["wait", &id]).assert().success();
+
+    let (status, code) = state.json(&["status", &id]);
+    assert_eq!(code, 0);
+    assert_eq!(status["state"], "exited");
+    assert_eq!(status["draining"], true);
+    assert_eq!(status["lingering"]["output_open"], false);
+    let warning = status["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("left 1 process running"), "{warning}");
+    assert!(status.get("tail").is_none() && status.get("fired").is_none());
+
+    let output = state.ow().args(["status", &id]).output().unwrap();
+    assert!(stdout(&output).starts_with(&format!("{id} exited with code 0")));
+    assert!(stdout(&output).contains("still draining"));
+    assert!(stderr(&output).starts_with("warning: the command exited but left 1 process running"));
+    assert!(stderr(&output).contains(&format!("stop it with `ow kill {id}`")));
+}
+
+#[test]
+fn status_of_a_running_job() {
+    let state = State::new();
+    let id = state.run("busy", &[], &["out:working", "sleep:60000"]);
+    let status = state.status_until(&id, |s| s["lines"]["out"] == 1);
+    assert_eq!(status["state"], "running");
+    assert_eq!(status["exit_code"], Value::Null);
+    assert!(status["elapsed_s"].as_f64().is_some());
+    assert!(status["idle_s"].as_f64().is_some());
+    let output = state.ow().args(["status", &id]).output().unwrap();
+    assert!(stdout(&output).contains("  output:  8 B out (1 line), 0 B err (0 lines)"));
+}
+
+// ---- read ----
+
+#[test]
+fn read_heads_tails_and_filters() {
+    let state = State::new();
+    let id = state.run("lines", &[], &["out:1", "err:e", "out:2", "out:3"]);
+    state.ow().args(["wait", &id]).assert().success();
+    let read = |args: &[&str]| {
+        let output = state.ow().arg("read").arg(&id).args(args).output().unwrap();
+        assert!(output.status.success());
+        stdout(&output)
+    };
+    assert_eq!(read(&["--stream", "out"]), "1\n2\n3\n");
+    assert_eq!(read(&["--stream", "err"]), "e\n");
+    assert_eq!(read(&["--head", "2", "--stream", "out"]), "1\n2\n");
+    assert_eq!(read(&["--tail", "2", "--stream", "out"]), "2\n3\n");
+    state
+        .ow()
+        .args(["read", &id, "--head", "1", "--tail", "1"])
+        .assert()
+        .code(125);
+}
+
+#[test]
+fn read_pages_with_max_bytes_and_since() {
+    // One long line arrives in several records (pipes are read 64 KiB at a time), so a byte
+    // limit has to cut it into partial lines.
+    // 120 KB: more than one 64 KiB read, less than Linux's 128 KiB limit on one argument.
+    let long = "x".repeat(120_000);
+    let state = State::new();
+    let id = state.run("pages", &[], &[&format!("out:{long}")]);
+    state.ow().args(["wait", &id]).assert().success();
+
+    let mut cursor = 0;
+    let mut text = String::new();
+    let mut pages = 0;
+    loop {
+        let since = cursor.to_string();
+        let (reply, code) = state.json(&["read", &id, "--max-bytes", "100K", "--since", &since]);
+        assert_eq!(code, 0);
+        for line in reply["lines"].as_array().unwrap() {
+            text.push_str(line["text"].as_str().unwrap());
+            if line["partial"] == false {
+                text.push('\n');
+            }
+        }
+        cursor = reply["cursor"].as_u64().unwrap();
+        pages += 1;
+        if reply["truncated"] == false {
+            break;
+        }
+    }
+    assert_eq!(text, format!("{long}\n"));
+    assert!(pages >= 2, "{pages}");
+
+    let output = state
+        .ow()
+        .args(["read", &id, "--max-bytes", "100K"])
+        .output()
+        .unwrap();
+    assert!(stdout(&output).len() <= 100 * 1024 + 1);
+    assert!(stderr(&output).contains(&format!("ow read {id} --since ")));
+    let unlimited = state
+        .ow()
+        .args(["read", &id, "--max-bytes", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&unlimited), format!("{long}\n"));
+}
+
+#[test]
+fn read_json_lines() {
+    let state = State::new();
+    let id = state.run("json", &[], &["out:\\e[1mbold\\e[0m", "err:\\xff"]);
+    state.ow().args(["wait", &id]).assert().success();
+    let (reply, _) = state.json(&["read", &id]);
+    assert_eq!(reply["v"], 1);
+    assert_eq!(reply["id"], id);
+    assert_eq!(reply["truncated"], false);
+    assert_eq!(reply["omitted_bytes"], 0);
+    let lines = reply["lines"].as_array().unwrap();
+    // The two streams have no order between them, so look lines up by stream.
+    let text = |stream: &str| {
+        lines
+            .iter()
+            .find(|line| line["stream"] == stream)
+            .map(|line| line["text"].clone())
+    };
+    // Raw for now: escapes are kept, invalid UTF-8 is replaced.
+    assert_eq!(text("out").unwrap(), "\u{1b}[1mbold\u{1b}[0m");
+    assert_eq!(text("err").unwrap(), "\u{fffd}");
+}
+
+// ---- kill ----
+
+#[test]
+fn kill_stops_a_job_and_reports() {
+    let state = State::new();
+    let id = state.run("stop", &[], &["sleep:60000"]);
+    let (reply, code) = state.json(&["kill", &id]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["signal"], "TERM");
+    assert_eq!(reply["signalled"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["escalated"], serde_json::json!([]));
+    assert_eq!(reply["remaining"], serde_json::json!([]));
+
+    // `kill` waits for the supervisor, so the job is settled at once.
+    let (status, _) = state.json(&["status", &id]);
+    assert_eq!(status["state"], "exited");
+    assert_eq!(status["draining"], false);
+    assert_eq!(status["killed"], true);
+    assert_eq!(status["signal"], 15);
+
+    let output = state.ow().args(["kill", &id]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), format!("{id}: nothing to stop\n"));
+}
+
+#[test]
+fn kill_escalates_and_takes_a_signal() {
+    let state = State::new();
+    let id = state.run(
+        "stubborn",
+        &[],
+        &["ignore:TERM", "out:ready", "sleep:60000"],
+    );
+    state.status_until(&id, |s| s["lines"]["out"] == 1);
+    let output = state
+        .ow()
+        .args(["kill", &id, "--grace", "100ms"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        format!("{id}: sent TERM to 1 process; 1 needed SIGKILL\n")
+    );
+
+    let id = state.run("hup", &[], &["sleep:60000"]);
+    let (reply, _) = state.json(&["kill", &id, "--signal", "HUP"]);
+    assert_eq!(reply["signal"], "HUP");
+    let (status, _) = state.json(&["status", &id]);
+    assert_eq!(status["signal"], 1);
+    state
+        .ow()
+        .args(["kill", &id, "--signal", "USR1"])
+        .assert()
+        .code(125);
+}

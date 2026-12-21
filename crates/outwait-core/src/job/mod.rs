@@ -122,6 +122,12 @@ pub enum JobError {
         /// Why.
         message: String,
     },
+    /// No job has this id, and no job has this name.
+    #[error("no job `{id}`")]
+    NotFound {
+        /// The id or name looked up.
+        id: String,
+    },
     /// The job's processes couldn't be listed (`/proc` on Linux, `ps` elsewhere).
     #[error("cannot list processes: {source}")]
     ProcessList {
@@ -154,6 +160,7 @@ impl JobError {
             Self::AlreadySupervised { .. } => "already_supervised",
             Self::Spawn { .. } => "spawn_failed",
             Self::ProcessList { .. } => "process_list_failed",
+            Self::NotFound { .. } => "job_not_found",
             Self::SupervisorFailed { .. } => "supervisor_failed",
         }
     }
@@ -416,6 +423,29 @@ fn check_version(path: &Path, version: u32) -> Result<(), JobError> {
             version,
         })
     }
+}
+
+/// Finds a job by id, or by name: a bare name means that name's latest job (`build` finds
+/// `build-3` if that is the highest-numbered `build-<n>`). An exact id wins over a name.
+///
+/// # Errors
+///
+/// [`JobError::NotFound`], or [`JobError::Io`] reading the jobs directory.
+pub fn find(state_dir: &Path, id_or_name: &str) -> Result<JobDir, JobError> {
+    let not_found = || JobError::NotFound {
+        id: id_or_name.into(),
+    };
+    // Ids and names share one alphabet, which also keeps `..` and `/` out of paths.
+    validate_name(id_or_name).map_err(|_| not_found())?;
+    let jobs = state_dir.join(JOBS_DIR);
+    let exact = jobs.join(id_or_name);
+    if exact.join(files::META).is_file() {
+        return Ok(JobDir::new(exact));
+    }
+    ids::latest(&jobs, id_or_name)?
+        .map(|id| JobDir::new(jobs.join(id)))
+        .filter(|dir| dir.file(files::META).is_file())
+        .ok_or_else(not_found)
 }
 
 /// Creates a job directory under `state_dir` and writes its `meta.json`. Nothing runs yet.

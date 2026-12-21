@@ -79,8 +79,14 @@ pub(crate) fn signal(command: u32, pids: &[u32], signal: Signal) {
 /// Reaps processes the supervisor inherited as a subreaper, so they don't linger as zombies.
 /// Call only after the command itself has been waited for.
 pub(crate) fn reap_orphans() {
+    // `waitid(P_ALL)`, not `waitpid(None)`: rustix passes `None` as pid 0, which only waits
+    // for children in the supervisor's own process group, and orphans are in the command's.
     #[cfg(target_os = "linux")]
-    while let Ok(Some(_)) = rustix::process::waitpid(None, rustix::process::WaitOptions::NOHANG) {}
+    {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        while let Ok(Some(_)) = waitid(WaitId::All, WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {
+        }
+    }
 }
 
 /// Makes the calling process a child subreaper (Linux only; a no-op elsewhere).

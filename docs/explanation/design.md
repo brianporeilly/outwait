@@ -213,6 +213,9 @@ looks like a prompt (`?`, `:`, `[y/N]`, `password`) is flagged
 
 ## 5. CLI surface (draft)
 
+The implemented part is described exactly in the [CLI reference](../reference/cli.md); this
+section is the target.
+
 ```text
 ow run   [--name N] [--io hybrid|pty|pipes] [--stdin null|pipe]
          [--color-env default|off|force] [--env K=V]... [--cwd DIR] [--cgroup]
@@ -240,6 +243,13 @@ naming the processes and `ow kill <id>` to stop them.
 Without `--until`/`--wait`, `run` returns immediately with the id.
 All commands accept `--json`; human output is the default on a TTY.
 
+### Exit codes
+
+`wait` and `run --wait` exit with the command's own code, or 128+N for signal N; 124 means the
+wait timed out, 125 that outwait failed (or the job is `lost`) and 127 that the command couldn't
+start, as with `timeout(1)`
+([ADR 0012](decisions/0012-cli-exit-codes.md)).
+
 ### JSON envelope (wait / run-with-wait / status)
 
 Every JSON object carries `"v"`, the output schema version. Adding fields is
@@ -249,7 +259,7 @@ compatible; removing or changing a field bumps `v`.
 {
   "v": 1,
   "id": "build-1",
-  "fired": "exit|match|fail_match|stall|timeout|probe",
+  "fired": "exit|match|fail_match|stall|timeout|probe|lost",
   "state": "running|exited|lost", "draining": false,
   "exit_code": 0, "signal": null, "killed": false,
   "lingering": {"pids": [41301], "output_open": false},
@@ -293,10 +303,13 @@ compatible; removing or changing a field bumps `v`.
    [scaffold checklist](../reference/conventions/workspace-scaffold.md): `outwait-core` (log format, job dir, supervisor, reader),
    `outwait` (CLI, binaries `outwait` + `ow`), `outwait-mcp` (stub).
 2. Supervisor: spawn with `hybrid`/`pipes`/`pty`, framed log, `exit.json`,
-   flock, subreaper, process-group kill.
+   flock, subreaper, process-group kill. (Done for `pipes`.)
 3. Reader: normalization (CR collapse, escape classes), index, `read`/`status`.
-4. `wait`/`watch` with conditions, cursors, inotify follow.
-5. `run --until/--wait`, events.jsonl, `--on-event`.
+   (Raw `read` and `status` done.)
+4. `wait`/`watch` with conditions, cursors, inotify follow. (`wait` for exit
+   and timeout done, by polling.)
+5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait` and
+   events.jsonl done.)
 6. `ls`, `gc`, `rerun`, `send`.
 7. MCP wrapper + harness snippets.
 

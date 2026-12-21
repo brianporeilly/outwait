@@ -1,0 +1,28 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Wait until a job's command exits, then report how it ended.
+
+Exits with the command's exit code, 128+N if signal N ended it, 127 if it couldn't start, 124 on timeout and 125 if outwait failed.
+
+Usage: outwait wait [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Job id, or a name for that name's latest job
+
+Options:
+      --timeout <DURATION>
+          Stop waiting after this long (for example 30s, 10m); exits with 124 if it passes
+
+      --tail <N>
+          How many of the last lines of output to include
+          
+          [default: 10]
+
+      --json
+          Print one JSON object
+
+  -h, --help
+          Print help (see a summary with '-h')

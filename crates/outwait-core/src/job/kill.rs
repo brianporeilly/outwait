@@ -112,8 +112,9 @@ pub struct KillReport {
 ///
 /// Sends `options.signal`, waits up to `options.grace` for the processes to go, then sends
 /// `SIGKILL` to what is left. If the command is still running, writes `kill.json` first so its
-/// exit is recorded as killed. Returns at once with an empty report if nothing of the job is
-/// running.
+/// exit is recorded as killed. Once the processes are gone, waits briefly (up to 2 s) for the
+/// supervisor to record the exit and finish draining. Returns at once with an empty report if
+/// nothing of the job is running.
 ///
 /// A job whose supervisor is gone (`lost`) is found by its process group only; process ids can
 /// be reused once a job is over, so a lost job is best stopped soon.
@@ -167,12 +168,29 @@ pub fn kill(dir: &JobDir, options: &KillOptions) -> Result<KillReport, JobError>
     let left = wait_until_gone(&members, options.grace);
     if left.is_empty() || options.signal == Signal::Kill {
         report.remaining = left;
-        return Ok(report);
+    } else {
+        tree::signal(command, &left, rustix::process::Signal::KILL);
+        report.escalated = left;
+        report.remaining = wait_until_gone(&members, AFTER_KILL);
     }
-    tree::signal(command, &left, rustix::process::Signal::KILL);
-    report.escalated = left;
-    report.remaining = wait_until_gone(&members, AFTER_KILL);
+    if report.remaining.is_empty() && supervisor_alive {
+        wait_for_supervisor(dir);
+    }
     Ok(report)
+}
+
+/// Gives the supervisor a moment to record the exit and the drain, so a `status` right after
+/// `kill` sees the job settled. Not finishing in time is not an error.
+fn wait_for_supervisor(dir: &JobDir) {
+    let deadline = Instant::now() + AFTER_KILL;
+    while Instant::now() < deadline {
+        match dir.state() {
+            Ok(JobState::Running | JobState::Exited { draining: true, .. }) => {
+                thread::sleep(POLL);
+            }
+            _ => return,
+        }
+    }
 }
 
 fn wait_until_gone(members: &impl Fn() -> Vec<u32>, limit: Duration) -> Vec<u32> {
