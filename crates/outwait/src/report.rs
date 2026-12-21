@@ -33,6 +33,13 @@ pub(crate) struct Report {
     cwd: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     fired: Option<Fired>,
+    /// `wait` only: the timeout it used, `null` for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[expect(
+        clippy::option_option,
+        reason = "absent outside `wait`, `null` for no timeout"
+    )]
+    pub(crate) timeout_s: Option<Option<f64>>,
     state: &'static str,
     draining: bool,
     pid: Option<u32>,
@@ -152,6 +159,7 @@ impl Report {
             argv: meta.argv.clone(),
             cwd: meta.cwd.clone(),
             fired,
+            timeout_s: None,
             state: state_name,
             draining,
             pid: started.map(|(_, pid)| pid),
@@ -316,7 +324,11 @@ impl Report {
             line.push_str("; still draining");
         }
         if self.fired == Some(Fired::Timeout) {
-            line = format!("timed out waiting: {line}");
+            let waited = self
+                .timeout_s
+                .flatten()
+                .map_or_else(String::new, |s| format!(" after {}", format_duration(s)));
+            line = format!("timed out waiting{waited}: {line}");
         }
         line
     }

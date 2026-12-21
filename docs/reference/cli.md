@@ -6,8 +6,8 @@ crate (`crates/outwait/src`).
 
 ```text
 ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--reap[=GRACE]] [--max-log SIZE]
-          [--wait [--timeout DURATION] [--tail N]] [--json] [--] COMMAND [ARGS]...
-ow wait   ID [--timeout DURATION] [--tail N] [--json]
+          [--wait [--timeout DURATION|none] [--tail N]] [--json] [--] COMMAND [ARGS]...
+ow wait   ID [--timeout DURATION|none] [--tail N] [--json]
 ow status ID [--json]
 ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
           [--max-bytes SIZE] [--raw | [--color auto|always|never] [--max-line N]]
@@ -85,8 +85,28 @@ or the job is found `lost` (`fired: "lost"`), then reports. It returns at once f
 already exited. A job that exits while waiting is given up to a second to finish draining, so the
 report usually doesn't say "still draining" for output that was about to close.
 
-Without `--timeout`, it waits indefinitely. Run it as a background task in a harness that reports
-when a process exits, or pass a timeout under the harness's tool limit and call it again.
+### Timeout
+
+**`wait` gives up after 9 minutes by default.** It then exits with 124, reports
+`fired: "timeout"`, and the job keeps running. Call `wait` again to keep waiting.
+
+- `--timeout DURATION` sets another limit, for example `--timeout 30s` or `--timeout 2h`.
+- `--timeout 0` looks once and returns at once.
+- `--timeout none` removes the limit: `wait` returns only when the command exits or the job is
+  lost.
+
+Why a default: agent harnesses commonly end a tool call after about 10 minutes, and some kill the
+whole command when they do. 9 minutes hands control back first, with a report, so the agent can
+decide whether to wait again. A person or a harness that runs `wait` as a background task, where
+nothing cuts it off, can pass `--timeout none`.
+
+The JSON report has `timeout_s`: the limit used, in seconds, or `null` with `--timeout none`. In
+human mode a timeout prints the outcome line on stdout and a note on stderr:
+
+```text
+timed out waiting after 9m00s: build-1 is running after 14m12s
+note: build-1 is still running; `ow wait build-1` waits again (the default; `--timeout none` waits until it exits)
+```
 
 Human output: the last `--tail` lines of output (default 10, [normalized](#normalized-view), with
 colors as `--color auto` decides) on stdout, then one line such as
@@ -203,6 +223,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
   "argv": ["make", "-j8"],
   "cwd": "/src/project",
   "fired": "exit",
+  "timeout_s": 540,
   "state": "exited",
   "draining": true,
   "pid": 41207,
@@ -225,6 +246,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | Field | Meaning |
 | --- | --- |
 | `fired` | `wait` only: `exit`, `timeout` or `lost`. |
+| `timeout_s` | `wait` only: the timeout used, in seconds; `null` for `--timeout none`. |
 | `state` | `starting`, `running`, `exited` or `lost` ([job directory](job-directory.md#job-state)). |
 | `draining` | The command exited but output is still open or processes are left. |
 | `pid` | The command's process id. |

@@ -306,6 +306,45 @@ fn wait_times_out_with_124() {
 }
 
 #[test]
+fn wait_timeout_defaults_to_9m_and_can_be_turned_off() {
+    let state = State::new();
+    let id = state.run("quick", &[], &["out:hi"]);
+    let (reply, code) = state.json(&["wait", &id]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["timeout_s"], 540.0);
+    let (reply, code) = state.json(&["wait", &id, "--timeout", "none"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["timeout_s"], Value::Null);
+    // `status` doesn't wait, so it has no timeout.
+    let (reply, _) = state.json(&["status", &id]);
+    assert!(reply.get("timeout_s").is_none(), "{reply}");
+}
+
+#[test]
+fn wait_timeout_notes_how_to_continue() {
+    let state = State::new();
+    let id = state.run("slow", &[], &["sleep:60000"]);
+    // A zero timeout looks once and returns.
+    let output = state
+        .ow()
+        .args(["wait", &id, "--timeout", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(124));
+    let out = stdout(&output);
+    assert!(
+        out.starts_with(&format!("timed out waiting after 0.0s: {id} is running")),
+        "{out}"
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains(&format!("`ow wait {id}` waits again")),
+        "{err}"
+    );
+    assert!(!err.contains("the default"), "{err}");
+}
+
+#[test]
 fn wait_reports_a_signal_as_128_plus_n() {
     let state = State::new();
     let id = state.run("sig", &[], &["signal:TERM"]);

@@ -191,8 +191,9 @@ Waits take a **cursor** (`--since`), defaulting to the start of the log, so a
 match emitted before the wait began is never missed. `--since-last` uses a
 per-caller read cursor stored in the job dir (`--reader NAME`).
 
-The default `--timeout` sits under typical harness tool limits (e.g. 9m) so an
-agent can always call `wait` again with the returned cursor.
+The default `--timeout` is 9m, under typical harness tool limits, so an agent
+always gets control back and can call `wait` again with the returned cursor;
+`--timeout none` waits without a limit.
 
 ### Notification = a waiter exiting
 
