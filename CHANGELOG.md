@@ -38,3 +38,7 @@ All notable changes to this project are documented here. The format follows
   and `--stall DURATION` (exit 124, with `likely_prompt`), matched on the normalized output from
   `--since CURSOR`; the report gives the matching line and the cursor after it (ADR 0013). `run`
   waits when given any of them.
+- `ow watch` follows a job's output as it is written until the job is drained, with `--grep`,
+  `--stream`, `--since`, `--timeout`, the `read` display options and JSON Lines output. `wait` and
+  `watch` notice new output through inotify (Linux) or kqueue (macOS), or by polling elsewhere and
+  with `OUTWAIT_POLL=1` (ADR 0009).

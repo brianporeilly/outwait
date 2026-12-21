@@ -17,6 +17,9 @@ use crate::units::{format_duration, format_size};
 #[derive(Debug, Serialize)]
 pub(crate) struct Report {
     v: u32,
+    /// `watch --json` only: `"end"`, to tell this object from the line objects before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<&'static str>,
     pub(crate) id: String,
     name: Option<String>,
     argv: Vec<String>,
@@ -161,6 +164,7 @@ impl Report {
         };
         let mut report = Self {
             v: 1,
+            event: None,
             id: meta.id.clone(),
             name: meta.name.clone(),
             argv: meta.argv.clone(),
@@ -252,7 +256,7 @@ impl Report {
         timeout: Option<Duration>,
         stall: Option<Duration>,
     ) {
-        self.timeout_s = Some(timeout.map(|timeout| timeout.as_secs_f64()));
+        self.set_timeout(timeout);
         self.stall_s = stall.map(|stall| stall.as_secs_f64());
         self.matched = outcome.matched.as_ref().map(|line| JsonMatch {
             line: JsonLine::new(line, &Render::JSON),
@@ -329,14 +333,29 @@ impl Report {
                 count_lines(self.lines.err)
             )?;
         }
+        self.print_warnings(err)
+    }
+
+    /// The warnings, one `warning: ...` line each.
+    pub(crate) fn print_warnings(&self, err: &mut impl Write) -> io::Result<()> {
         for warning in &self.warnings {
             writeln!(err, "warning: {warning}")?;
         }
         Ok(())
     }
 
+    /// Records the timeout of a wait or a watch (`None`: no limit).
+    pub(crate) fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.timeout_s = Some(timeout.map(|timeout| timeout.as_secs_f64()));
+    }
+
+    /// Marks the JSON object as an event of `watch --json`.
+    pub(crate) fn set_event(&mut self, event: &'static str) {
+        self.event = Some(event);
+    }
+
     /// `build-1 exited with code 0 after 3m12s`, and the like.
-    fn outcome(&self) -> String {
+    pub(crate) fn outcome(&self) -> String {
         let id = &self.id;
         let after = self
             .elapsed_s

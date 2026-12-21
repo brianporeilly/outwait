@@ -46,7 +46,9 @@ pub enum Streams {
 }
 
 impl Streams {
-    fn includes(self, stream: Stream) -> bool {
+    /// Whether output from `stream` is selected (never [`Stream::Meta`]).
+    #[must_use]
+    pub fn includes(self, stream: Stream) -> bool {
         match (self, stream) {
             (_, Stream::Meta) => false,
             (Self::Both, _)

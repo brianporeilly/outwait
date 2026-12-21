@@ -312,9 +312,8 @@ compatible; removing or changing a field bumps `v`.
    flock, subreaper, process-group kill. (Done for `pipes`.)
 3. Reader: normalization (CR collapse, escape classes), index, `read`/`status`.
    (Done, except the index.)
-4. `wait`/`watch` with conditions, cursors, inotify follow. (`wait` with
-   `--until`, `--fail-on`, `--stall`, `--timeout` and `--since` done, by
-   polling.)
+4. `wait`/`watch` with conditions, cursors, inotify follow. (Done, except
+   `--probe` and `--since-last`.)
 5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait`,
    `run --until` and events.jsonl done.)
 6. `ls`, `gc`, `rerun`, `send`.

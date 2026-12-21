@@ -5,6 +5,7 @@ pub(crate) mod read;
 pub(crate) mod run;
 pub(crate) mod status;
 pub(crate) mod wait;
+pub(crate) mod watch;
 
 use outwait_core::job::{self, JobDir};
 

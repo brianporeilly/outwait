@@ -11,6 +11,7 @@ Commands:
   wait    Wait until a job's command exits, or a condition holds, then report
   status  Report a job's state, exit, sizes and timings, without its output
   read    Print a job's output, as a terminal would show it
+  watch   Follow a job's output as it is written, until the job is over
   kill    Stop every process of a job: the command, or what it left behind after exiting
   help    Print this message or the help of the given subcommand(s)
 

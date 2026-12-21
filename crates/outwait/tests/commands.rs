@@ -794,6 +794,116 @@ fn wait_tail_is_normalized() {
     assert_eq!(reply["tail"][0]["text"], "building 2/2");
 }
 
+// ---- watch ----
+
+#[test]
+fn watch_prints_lines_until_the_job_is_over() {
+    let state = State::new();
+    let id = state.run("w", &[], &["out:first", "err:second", "exit:2"]);
+    let output = state
+        .ow()
+        .args(["watch", &id, "--stream", "out"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(stdout(&output), "first\n");
+    let err = stderr(&output);
+    assert!(
+        err.starts_with(&format!("{id} exited with code 2 after ")),
+        "{err}"
+    );
+}
+
+#[test]
+fn watch_follows_output_left_behind_until_drained() {
+    let state = State::new();
+    // The command exits at once; a background copy writes later, holding the output open.
+    let id = state.run("bg", &[], &["out:main", "bg:sleep:300,out:late"]);
+    let output = state.ow().args(["watch", &id]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(stdout(&output), "main\nlate\n");
+}
+
+#[test]
+fn watch_streams_lines_as_they_come() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+
+    let state = State::new();
+    let gate = state.path().join("gate");
+    let gate_step = format!("await:{}", gate.display());
+    let id = state.run("live", &[], &["out:before", &gate_step, "out:after"]);
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_ow"))
+        .env("OUTWAIT_DIR", state.path())
+        .args(["watch", &id])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            send.send(line.unwrap()).unwrap();
+        }
+    });
+    // The job is blocked on the gate, so this line can only come from following.
+    let first = receive.recv_timeout(Duration::from_secs(10));
+    std::fs::write(&gate, "").unwrap();
+    assert_eq!(first.as_deref(), Ok("before"));
+    assert_eq!(
+        receive.recv_timeout(Duration::from_secs(10)).as_deref(),
+        Ok("after")
+    );
+    assert!(child.wait().unwrap().success());
+    reader.join().unwrap();
+}
+
+#[test]
+fn watch_json_and_grep() {
+    let state = State::new();
+    let id = state.run(
+        "j",
+        &[],
+        &["out:compiling", r"err:\e[31merror\e[0m: boom", "exit:1"],
+    );
+    let output = state
+        .ow()
+        .args(["watch", &id, "--json", "--grep", "^error"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let events: Vec<Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["v"], 1);
+    assert_eq!(events[0]["event"], "line");
+    assert_eq!(events[0]["stream"], "err");
+    assert_eq!(events[0]["text"], "error: boom");
+    assert!(events[0]["cursor"].as_u64().unwrap() > 0);
+    assert_eq!(events[1]["event"], "end");
+    assert_eq!(events[1]["fired"], "exit");
+    assert_eq!(events[1]["exit_code"], 1);
+}
+
+#[test]
+fn watch_timeout() {
+    let state = State::new();
+    let id = state.run("slow", &[], &["out:x", "sleep:60000"]);
+    let output = state
+        .ow()
+        .args(["watch", &id, "--timeout", "200ms"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(124));
+    assert_eq!(stdout(&output), "x\n");
+    assert!(
+        stderr(&output).starts_with("timed out waiting after 0.2s: "),
+        "{output:?}"
+    );
+}
+
 // ---- kill ----
 
 #[test]

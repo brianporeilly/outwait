@@ -53,11 +53,22 @@ pub(crate) struct ReadArgs {
     pub(crate) json: bool,
 }
 
+/// `--stream`: which output to show.
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum StreamArg {
+pub(crate) enum StreamArg {
     Out,
     Err,
     Both,
+}
+
+impl StreamArg {
+    pub(crate) fn streams(self) -> Streams {
+        match self {
+            Self::Out => Streams::Out,
+            Self::Err => Streams::Err,
+            Self::Both => Streams::Both,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -78,11 +89,7 @@ pub(crate) fn read(args: &ReadArgs) -> Result<u8, Failure> {
         (None, Some(n)) => Range::Tail(n),
         (None, None) => Range::All,
     };
-    let streams = match args.stream {
-        StreamArg::Out => Streams::Out,
-        StreamArg::Err => Streams::Err,
-        StreamArg::Both => Streams::Both,
-    };
+    let streams = args.stream.streams();
     let max_bytes = usize::try_from(args.max_bytes).unwrap_or(usize::MAX);
     let read = view::read(&dir.file(files::LOG), args.since, range, streams, max_bytes)?;
     let render = Render::new(args.raw, args.color.resolve(args.json), args.max_line);

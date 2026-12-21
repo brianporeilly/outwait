@@ -14,10 +14,12 @@ ow status ID [--json]
 ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
           [--max-bytes SIZE] [--raw | [--color auto|always|never] [--max-line N]]
           [--ts none|elapsed|delta|abs] [--json]
+ow watch  ID [--grep REGEX] [--stream out|err|both] [--since CURSOR] [--timeout DURATION]
+          [--raw | [--color auto|always|never] [--max-line N]] [--ts …] [--json]
 ow kill   ID [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
 ```
 
-Planned and not implemented yet: `watch`, `ls`, `gc`, `rerun`, `send`, `wait --probe`, `--io`
+Planned and not implemented yet: `ls`, `gc`, `rerun`, `send`, `wait --probe`, `--io`
 modes and `--on-event`. See the [design](../explanation/design.md).
 
 ## Common rules
@@ -29,7 +31,8 @@ modes and `--on-event`. See the [design](../explanation/design.md).
   is seconds.
 - **Sizes** are a number with `K`, `M` or `G` (binary: `K` = 1024 bytes; `KB` and `KiB` mean the
   same); a bare number is bytes.
-- **`--json`** prints exactly one JSON object on stdout, ending with a newline. Its first field is
+- **`--json`** prints exactly one JSON object on stdout, ending with a newline (`watch --json`
+  prints one per line, then one for the end). Its first field is
   `"v"`, the output schema version, now 1. Fields may be added within a version; removing or
   changing one bumps it.
 - **Errors** print `outwait: MESSAGE` on stderr, or with `--json` an object on stdout:
@@ -38,6 +41,15 @@ modes and `--on-event`. See the [design](../explanation/design.md).
   `process_list_failed`, `io`.
 - **Warnings** (human mode) go to stderr as `warning: …`; with `--json` they are in `"warnings"` where the reply
   has that field.
+
+## Environment
+
+| Variable | Effect |
+| --- | --- |
+| `OUTWAIT_DIR` | The state directory, where jobs live ([job directory](job-directory.md#location)). |
+| `OUTWAIT_POLL` | `1`: notice new output by polling instead of inotify (Linux) or kqueue (macOS). For network file systems, where file events may not arrive. |
+| `OUTWAIT_LOG` | Diagnostic logging on stderr, in `RUST_LOG` syntax (for example `debug`). |
+| `NO_COLOR`, `CLICOLOR_FORCE` | Turn colors off or on for `--color auto`. |
 
 ## Exit codes
 
@@ -243,6 +255,37 @@ parts.
 The time is when the line was completed: when the supervisor read its newline (or, for a line
 without one yet, its latest bytes). Lines read together share a time, and a progress line is
 stamped when it finished, not when it started.
+
+## `ow watch`
+
+Follows a job's output as it is written, like `tail -f`, and stops when the job is over: when the
+command has exited and its output is closed with no process left (the job is drained, see
+[ADR 0011](../explanation/decisions/0011-a-job-ends-twice.md)), or when the job is lost. So it
+also shows what processes the command left behind write after it exits.
+
+| Flag | Meaning |
+| --- | --- |
+| `--grep REGEX` | Only lines that match, as `read` shows them without color. |
+| `--stream out\|err\|both` | Which output. Default `both`. |
+| `--since CURSOR` | Start here. Default 0: earlier output is shown first, then new output. |
+| `--timeout DURATION` | Stop after this long and exit with 124. Default: no limit. |
+| `--raw`, `--color`, `--max-line`, `--ts` | As for [`read`](#ow-read). |
+
+Each line is printed once it is complete. Lines still without a newline when the job ends are
+printed then. New output is noticed through inotify or kqueue, and at least every 250 ms.
+
+Human output: the lines on stdout, and when the job ends one outcome line (as `wait` prints it)
+and any warnings on stderr. JSON: one object per line, then one for the end, which is the
+[job report](#job-report) with `"event": "end"` and `fired`:
+
+```json
+{"v":1,"event":"line","stream":"err","text":"error: boom","ts_s":0.91,"partial":false,"cursor":94}
+{"v":1,"event":"end","id":"build-1","fired":"exit","state":"exited","exit_code":1,…}
+```
+
+It exits like `wait`: with the command's exit code (128+N, 127 as there), 124 after `--timeout`,
+and 125 for a lost job. Stopping early because the reader went away (`ow watch ID | head`) exits
+with 0.
 
 ## `ow kill`
 
