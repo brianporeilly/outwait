@@ -10,7 +10,11 @@
 //! | `exit:CODE` | exit immediately with `CODE` (0 to 255) |
 //! | `cwd:` | write the working directory and a newline to stdout |
 //! | `env:NAME` | write the value of variable `NAME` (empty if unset) and a newline to stdout |
-//! | `signal:NAME` | send itself `TERM`, `KILL`, `INT` or `HUP` |
+//! | `signal:NAME` | send itself `TERM`, `KILL`, `INT`, `HUP` or `STOP` |
+//! | `bg:STEPS` | start a copy of itself running `STEPS` (separated by `,`) in the background, sharing stdout and stderr, and don't wait for it |
+//! | `bg-quiet:STEPS` | the same, with stdin, stdout and stderr on `/dev/null` |
+//! | `setsid:` | start a new session (leave the process group) |
+//! | `await:PATH` | wait until `PATH` exists (checking every 10 ms, failing after 60 s) |
 //!
 //! `TEXT` understands the escapes `\n`, `\r`, `\t`, `\e` (ESC, for color codes), `\\` and `\xHH`.
 //! With no `exit` step the process exits with 0. An invalid step exits with 64 (`EX_USAGE`)
@@ -19,7 +23,9 @@
 //! More steps (prompts, daemonizing children, signals) are added as tests need them.
 
 use std::io::{self, Write};
-use std::process::ExitCode;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode, Stdio};
+use std::time::Instant;
 
 use rustix::process::Signal;
 use std::thread;
@@ -37,6 +43,9 @@ enum Step {
     Cwd,
     Env(String),
     Signal(Signal),
+    Background { steps: Vec<String>, quiet: bool },
+    Setsid,
+    Await(PathBuf),
 }
 
 fn main() -> ExitCode {
@@ -81,6 +90,33 @@ fn run(steps: &[Step]) -> io::Result<u8> {
                 // Delivery to ourselves is immediate for these signals; this is a backstop.
                 thread::sleep(Duration::from_secs(10));
             }
+            Step::Background { steps, quiet } => {
+                let mut command = Command::new(std::env::current_exe()?);
+                command.args(steps);
+                if *quiet {
+                    command
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                }
+                // Not waited for: it is meant to outlive us.
+                drop(command.spawn()?);
+            }
+            Step::Setsid => {
+                rustix::process::setsid()?;
+            }
+            Step::Await(path) => {
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while !path.exists() {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other(format!(
+                            "{} never appeared",
+                            path.display()
+                        )));
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
         }
     }
     Ok(0)
@@ -116,8 +152,25 @@ fn parse_step(arg: &str) -> Result<Step, String> {
             "KILL" => Ok(Step::Signal(Signal::KILL)),
             "INT" => Ok(Step::Signal(Signal::INT)),
             "HUP" => Ok(Step::Signal(Signal::HUP)),
-            _ => Err(format!("`signal:{value}` needs TERM, KILL, INT or HUP")),
+            "STOP" => Ok(Step::Signal(Signal::STOP)),
+            _ => Err(format!(
+                "`signal:{value}` needs TERM, KILL, INT, HUP or STOP"
+            )),
         },
+        "bg" | "bg-quiet" => {
+            let steps: Vec<String> = value.split(',').map(str::to_owned).collect();
+            for step in &steps {
+                parse_step(step).map_err(|error| format!("in `{kind}:`: {error}"))?;
+            }
+            Ok(Step::Background {
+                steps,
+                quiet: kind == "bg-quiet",
+            })
+        }
+        "setsid" if value.is_empty() => Ok(Step::Setsid),
+        "setsid" => Err("`setsid:` takes no value".to_owned()),
+        "await" if !value.is_empty() => Ok(Step::Await(value.into())),
+        "await" => Err("`await:` needs a path".to_owned()),
         _ => Err(format!("unknown step `{kind}`")),
     }
 }
@@ -168,6 +221,15 @@ mod tests {
         assert_eq!(parse_step("cwd:"), Ok(Step::Cwd));
         assert_eq!(parse_step("env:HOME"), Ok(Step::Env("HOME".into())));
         assert_eq!(parse_step("signal:TERM"), Ok(Step::Signal(Signal::TERM)));
+        assert_eq!(
+            parse_step("bg-quiet:sleep:5,out:x"),
+            Ok(Step::Background {
+                steps: vec!["sleep:5".into(), "out:x".into()],
+                quiet: true
+            })
+        );
+        assert_eq!(parse_step("setsid:"), Ok(Step::Setsid));
+        assert_eq!(parse_step("await:/x"), Ok(Step::Await("/x".into())));
     }
 
     #[test]
@@ -184,6 +246,9 @@ mod tests {
         assert!(parse_step("cwd:x").is_err());
         assert!(parse_step("env:").is_err());
         assert!(parse_step("signal:USR1").is_err());
+        assert!(parse_step("bg:nope").is_err());
+        assert!(parse_step("setsid:x").is_err());
+        assert!(parse_step("await:").is_err());
     }
 
     #[test]

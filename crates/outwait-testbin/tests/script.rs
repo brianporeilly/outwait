@@ -68,3 +68,25 @@ fn signals_itself() {
     assert_eq!(output.status.signal(), Some(15));
     assert_eq!(output.stdout, b"before\n");
 }
+
+#[test]
+fn background_steps_outlive_the_parent_and_share_its_output() {
+    let dir = tempfile::tempdir().expect("creates temp dir");
+    let go = dir.path().join("go");
+    // The parent exits at once; the background copy waits for `go`, so stdout only closes
+    // after we create it.
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("outwait-testbin"))
+        .args([
+            format!("bg:await:{},out:late", go.display()),
+            "out:early".to_owned(),
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("fixture runs");
+    assert!(child.wait().expect("waits").success());
+    std::fs::write(&go, "").expect("creates go");
+    let mut stdout = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take().expect("piped"), &mut stdout)
+        .expect("reads");
+    assert_eq!(stdout, "early\nlate\n");
+}

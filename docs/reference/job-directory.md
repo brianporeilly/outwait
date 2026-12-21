@@ -40,10 +40,11 @@ directory is what claims an id, so two jobs started at once never share one.
 | --- | --- | --- | --- |
 | `meta.json` | launcher | before the supervisor starts; never changed | what to run |
 | `supervisor.log` | supervisor (its stderr) | as needed | the supervisor's own diagnostics, plain text; empty normally |
-| `lock` | supervisor | at start; locked until it exits | nothing (only the lock matters) |
+| `lock` | supervisor | at start; locked until the job is drained | nothing (only the lock matters) |
 | `events.jsonl` | supervisor | as things happen | one JSON event per line |
-| `log/` | supervisor | while the command runs | the output log ([format](log-format.md)) |
-| `exit.json` | supervisor (launcher if the supervisor never started) | once, at the end | how the job ended |
+| `log/` | supervisor | until the job is drained | the output log ([format](log-format.md)) |
+| `exit.json` | supervisor (launcher if the supervisor never started) | once, when the command exits | how the command ended |
+| `kill.json` | `outwait kill` | before it signals a running command | the kill request |
 
 Directories are created with mode `0700` and files with `0600`: output and environment
 variables can contain secrets. Files other than the log are replaced atomically (written to
@@ -70,6 +71,7 @@ ignored: adding a field doesn't change `"v"`.
 | `segment_size` | integer | log segment size in bytes |
 | `max_log` | integer | log size cap in bytes |
 | `created_unix_ms` | integer | creation time, milliseconds since the Unix epoch |
+| `reap_after_ms` | integer or null | with `--reap`: stop leftover processes this long after the command exits; null (or absent) reports them without stopping them |
 
 Arguments, the working directory and variables must be valid UTF-8 for now; anything else fails
 with `not_utf8`.
@@ -80,23 +82,30 @@ One object per line, appended with a single write each. A reader that finds a la
 a newline is reading while it is written and should read it again later.
 
 ```json
-{"v":1,"event":"started","unix_ms":1766340000012,"pid":41235}
-{"v":1,"event":"exited","unix_ms":1766340312400,"exit_code":0,"signal":null,"error":null}
+{"v":1,"event":"started","unix_ms":1766340000012,"pid":41235,"supervisor_pid":41230}
+{"v":1,"event":"exited","unix_ms":1766340312400,"exit_code":0,"signal":null,"error":null,"lingering":{"pids":[41301],"output_open":false},"killed":false}
+{"v":1,"event":"reaped","unix_ms":1766340317400,"signal":15,"pids":[41301]}
+{"v":1,"event":"drained","unix_ms":1766340317420}
 ```
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `started` | `unix_ms`, `pid` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment |
+| `started` | `unix_ms`, `pid`, `supervisor_pid` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment |
 | `log_error` | `unix_ms`, `error` | writing the output log failed; output after this is lost. Written once |
-| `exited` | `unix_ms`, `exit_code`, `signal`, `error` | the job ended; same values as `exit.json`. Always the last line |
+| `exited` | `unix_ms`, `exit_code`, `signal`, `error`, `lingering`, `killed` | the command ended; same values as `exit.json` |
+| `reaped` | `unix_ms`, `signal`, `pids` | with `--reap`, the supervisor sent `signal` to the processes the command left behind |
+| `drained` | `unix_ms` | the output is closed and no process of the job is left. Always the last line |
 
 More event types will be added (for example `matched`, `stalled`); readers skip types they don't
 know.
 
 ### `exit.json`
 
+Written as soon as the command exits, and never changed after; see
+[Two moments](#two-moments-exited-and-drained).
+
 ```json
-{"v":1,"exit_code":null,"signal":15,"core_dumped":false,"elapsed_ms":312388,"ended_unix_ms":1766340312400,"error":null}
+{"v":1,"exit_code":null,"signal":15,"core_dumped":false,"elapsed_ms":312388,"ended_unix_ms":1766340312400,"error":null,"lingering":null,"killed":true}
 ```
 
 | Field | Type | Meaning |
@@ -108,6 +117,8 @@ know.
 | `elapsed_ms` | integer | from starting the command to recording its exit |
 | `ended_unix_ms` | integer | when the exit was recorded |
 | `error` | object or null | `{"code": "...", "message": "..."}` if the job ended without the command running to completion |
+| `lingering` | object or null | what the command left behind when it exited: `{"pids": [...], "output_open": bool}`, or null if nothing. `pids` are the job's processes still running, sorted; `output_open` is whether something still held the command's stdout or stderr open |
+| `killed` | boolean | whether `outwait kill` stopped the command (`kill.json` existed when it exited) |
 
 Exactly one of `exit_code`, `signal` and `error` is not null.
 
@@ -117,25 +128,58 @@ Exactly one of `exit_code`, `signal` and `error` is not null.
 | `supervisor_failed` | the supervisor couldn't start, or exited before starting the command; see `supervisor.log` |
 | any other code | the supervisor hit that error (for example `log_io`) and couldn't go on |
 
+## Two moments: exited and drained
+
+A job ends twice ([ADR 0011](../explanation/decisions/0011-a-job-ends-twice.md)):
+
+1. **Exited.** When the command exits, the supervisor waits for its pipes to close: at most
+   50 ms if processes of the job are still running, at most 1 s if none are. It then writes the
+   `exited` event and `exit.json`. If processes are left, or the output is still open, both
+   carry `lingering`.
+2. **Drained.** The supervisor keeps recording output until the pipes are closed and no process
+   of the job is left. With `reap_after_ms`, it sends `SIGTERM` to the remaining processes that
+   long after the exit, and `SIGKILL` 5 s after that, writing a `reaped` event each time. Then it
+   writes `drained`, releases the lock and exits.
+
+The **processes of a job** are the command's process group, every descendant of the command
+and, on Linux, every process the supervisor inherits as a child subreaper
+(`PR_SET_CHILD_SUBREAPER`). On Linux they are read from `/proc`, elsewhere from `ps`. On macOS,
+a descendant that leaves the process group and is re-parented to `launchd` isn't tracked; if it
+holds the output open, the job stays draining until it closes it.
+
 ## Job state
 
-Readers work out the state from the files and the lock, in this order:
+Readers work out the state from `exit.json` and the lock:
 
-| State | Condition |
-| --- | --- |
-| `exited` | `exit.json` exists |
-| `starting` | no `lock` file yet |
-| `running` | `lock` exists and is locked |
-| `exited` | `lock` is unlocked and `exit.json` exists now (check again: the supervisor writes `exit.json` before it unlocks) |
-| `lost` | `lock` is unlocked and there is still no `exit.json`: the supervisor died without recording an exit |
+| State | `exit.json` | `lock` |
+| --- | --- | --- |
+| `starting` | absent | absent |
+| `running` | absent | locked |
+| `exited`, draining | present | locked |
+| `exited` | present | unlocked |
+| `lost` | absent | unlocked: the supervisor died without recording an exit |
+
+Read `exit.json`, then test the lock; if the lock is free and `exit.json` was absent, read
+`exit.json` again before deciding `lost`, because the supervisor writes it before it unlocks.
 
 The lock is a whole-file `flock` (exclusive for the supervisor). Readers test it with a
 non-blocking shared lock and release it at once. The supervisor locks a `lock.tmp` file and then
 renames it to `lock`, so `lock` never exists unlocked while the supervisor is alive.
 
-`running` lasts until both of the command's pipes close and its exit is recorded. A background
-process that inherited the command's stdout or stderr therefore keeps the job running after the
-command itself exits, the same as a shell pipeline waits for it.
+## Stopping a job
+
+`outwait kill` (`outwait_core::job::kill`) stops every process of the job, whether the command is
+running or the job is draining:
+
+1. If the command is still running (or the job is `lost`), write `kill.json`:
+   `{"v":1,"signal":15,"unix_ms":...}`.
+2. Send the signal (default `SIGTERM`) to the command's process group and to each process of
+   the job.
+3. Wait up to the grace period (default 10 s) for them to go, then send `SIGKILL` to the
+   process group and to any that are left.
+
+A job that is `exited` and not draining has nothing left to stop. For a `lost` job only the
+process group can be found, since the supervisor's inherited processes are unknown.
 
 ## Starting a job
 
@@ -156,7 +200,8 @@ command itself exits, the same as a shell pipeline waits for it.
    ```
 
 4. The launcher returns once it has read that line, so the state is never `starting` or `lost`
-   after a successful start. If the supervisor exits without a handshake, the launcher records
+   after a successful start. On Linux the supervisor also becomes a child subreaper before it
+   starts the command. If the supervisor exits without a handshake, the launcher records
    `supervisor_failed` in `exit.json`.
 
 `__supervise` is internal; its interface can change in any release.
