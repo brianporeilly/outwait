@@ -8,6 +8,7 @@ use outwait_core::view::{self, Line, Streams};
 use serde::Serialize;
 
 use crate::Failure;
+use crate::display::{MAX_LINE_CHARS, Render};
 use crate::exit;
 use crate::units::{format_duration, format_size};
 
@@ -48,6 +49,9 @@ pub(crate) struct Report {
     cursor: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     tail: Option<Vec<JsonLine>>,
+    /// The tail as recorded, for the human form.
+    #[serde(skip)]
+    tail_lines: Vec<Line>,
     warnings: Vec<String>,
 }
 
@@ -67,10 +71,10 @@ pub(crate) struct JsonLine {
 }
 
 impl JsonLine {
-    pub(crate) fn new(line: &Line) -> Self {
+    pub(crate) fn new(line: &Line, render: &Render) -> Self {
         Self {
             stream: stream_name(line.stream),
-            text: String::from_utf8_lossy(&line.text).into_owned(),
+            text: render.text(line),
             ts_s: nanos_to_secs(line.ts_ns),
             partial: line.partial,
         }
@@ -168,7 +172,14 @@ impl Report {
             },
             omitted_bytes: summary.omitted_bytes,
             cursor: summary.end,
-            tail: tail.map(|_| summary.tail.iter().map(JsonLine::new).collect()),
+            tail: tail.map(|_| {
+                summary
+                    .tail
+                    .iter()
+                    .map(|line| JsonLine::new(line, &Render::JSON))
+                    .collect()
+            }),
+            tail_lines: summary.tail,
             warnings: Vec::new(),
         };
         report.warnings = report.compute_warnings();
@@ -238,12 +249,18 @@ impl Report {
         writeln!(out)
     }
 
-    /// Human form: for `wait`, the tail lines and then a one-line outcome; for `status`, a few
-    /// labelled lines. Warnings go to `err`.
-    pub(crate) fn print_human(&self, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
-        if let Some(tail) = &self.tail {
-            for line in tail {
-                writeln!(out, "{}", line.text)?;
+    /// Human form: for `wait`, the tail lines (normalized, with colors if `color`) and then a
+    /// one-line outcome; for `status`, a few labelled lines. Warnings go to `err`.
+    pub(crate) fn print_human(
+        &self,
+        out: &mut impl Write,
+        err: &mut impl Write,
+        color: bool,
+    ) -> io::Result<()> {
+        if self.tail.is_some() {
+            let render = Render::new(false, color, MAX_LINE_CHARS);
+            for line in &self.tail_lines {
+                writeln!(out, "{}", render.text(line))?;
             }
             writeln!(out, "{}", self.outcome())?;
         } else {

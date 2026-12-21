@@ -10,13 +10,13 @@ ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--reap[=GRACE]] [--max
 ow wait   ID [--timeout DURATION] [--tail N] [--json]
 ow status ID [--json]
 ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
-          [--max-bytes SIZE] [--json]
+          [--max-bytes SIZE] [--raw | [--color auto|always|never] [--max-line N]]
+          [--ts none|elapsed|delta|abs] [--json]
 ow kill   ID [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
 ```
 
 Planned and not implemented yet: `watch`, `ls`, `gc`, `rerun`, `send`, wait conditions
-(`--until`, `--fail-on`, `--stall`, `--probe`), output normalization (`--raw`, `--ts`, `--color`),
-`--io` modes and `--on-event`. See the [design](../explanation/design.md).
+(`--until`, `--fail-on`, `--stall`, `--probe`), `--io` modes and `--on-event`. See the [design](../explanation/design.md).
 
 ## Common rules
 
@@ -88,7 +88,8 @@ report usually doesn't say "still draining" for output that was about to close.
 Without `--timeout`, it waits indefinitely. Run it as a background task in a harness that reports
 when a process exits, or pass a timeout under the harness's tool limit and call it again.
 
-Human output: the last `--tail` lines of output (default 10) on stdout, then one line such as
+Human output: the last `--tail` lines of output (default 10, [normalized](#normalized-view), with
+colors as `--color auto` decides) on stdout, then one line such as
 `build-1 exited with code 2 after 41.3s`. Warnings about [lingering
 processes](../explanation/decisions/0011-a-job-ends-twice.md) go to stderr:
 
@@ -105,8 +106,8 @@ and idle time, output sizes); JSON is the [job report](#job-report) without `fir
 
 ## `ow read`
 
-Prints a job's output as recorded: escape sequences and `\r` are passed through as is, and
-invalid UTF-8 is replaced with U+FFFD in JSON. Normalized output is planned.
+Prints a job's output, by default in the [normalized view](#normalized-view): as a terminal
+would show it.
 
 | Flag | Meaning |
 | --- | --- |
@@ -114,6 +115,10 @@ invalid UTF-8 is replaced with U+FFFD in JSON. Normalized output is planned.
 | `--stream out\|err\|both` | Which output. Default `both`. |
 | `--since CURSOR` | Start at a cursor from an earlier `read`, `wait` or `status`. Default 0, the start. |
 | `--max-bytes SIZE` | Stop after about this much output; at least one record is always returned. 0 means no limit. Default `256K`. |
+| `--raw` | The output as recorded: no normalization. Human output writes the exact bytes; JSON replaces invalid UTF-8 with U+FFFD. |
+| `--color auto\|always\|never` | Keep colors and styles. `auto` (default): only when stdout is a terminal; `NO_COLOR` turns it off and `CLICOLOR_FORCE` on. JSON never has color. |
+| `--max-line N` | Cut lines longer than `N` characters. 0 means no limit. Default 2000. |
+| `--ts none\|elapsed\|delta\|abs` | Human output: a timestamp before each line. Default `none`. |
 
 Human output: the lines on stdout; when output was cut short, a note on stderr with the cursor to
 continue from. JSON:
@@ -123,13 +128,52 @@ continue from. JSON:
  "cursor":48211,"truncated":false,"omitted_bytes":0}
 ```
 
-- `ts_s` is seconds since the job started, when the bytes were read.
+- `text` is the normalized line, without color, or the recorded one with `--raw`.
+- `ts_s` is seconds since the job started, when the line was completed (see
+  [timestamps](#timestamps)).
 - `partial` is true for the last line of a stream that didn't end with a newline (yet).
 - `cursor` is where the next `read --since` continues. With `truncated` true, more output follows
   it.
 
 Lines of one stream are in order; between stdout and stderr, order is the order the supervisor
 read them in, which can differ from the order they were written (they are separate pipes).
+
+### Normalized view
+
+Output is recorded raw and normalized when shown, by `read` and in the `tail` of `wait`. Each line
+is replayed on a one-line terminal:
+
+- `\r` returns to the start of the line, and later text overwrites what was there, so a progress
+  bar redrawn many times shows its final state: `10%\r50%\r100%` shows as `100%`.
+- Backspace and cursor movement within the line (`CSI C`, `D`, `G`), erasing (`CSI K`, `X`) and
+  deleting (`CSI P`) are applied.
+- Colors and styles (SGR, `CSI … m`) are kept or removed as `--color` says; a colored line ends
+  with a reset.
+- Every other escape sequence and control character is removed: cursor movement between lines,
+  screen clears, window titles, hyperlinks (their text stays), mode changes. Tabs are kept.
+- Invalid UTF-8 becomes U+FFFD.
+- A line longer than `--max-line` characters (default 2000) is cut, ending with
+  `[…N more chars]`.
+
+Limits: each character counts as one column (wide characters aren't measured), and output that
+redraws several lines by moving the cursor up (some multi-line progress displays) is shown as the
+separate lines it wrote. A line split across two `read` pages by `--max-bytes` is normalized in two
+parts.
+
+### Timestamps
+
+`--ts` puts the time a line was recorded before it, in human output:
+
+| `--ts` | Example | Meaning |
+| --- | --- | --- |
+| `none` | | No timestamp (default). |
+| `elapsed` | `[02:13.4]` | Since the job started; `[1:02:13.4]` from an hour on. |
+| `delta` | `[+0.840s]` | Since the previous line shown. |
+| `abs` | `[2026-12-21T14:03:22.120Z]` | Wall-clock time, in UTC. |
+
+The time is when the line was completed: when the supervisor read its newline (or, for a line
+without one yet, its latest bytes). Lines read together share a time, and a progress line is
+stamped when it finished, not when it started.
 
 ## `ow kill`
 
@@ -193,5 +237,5 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `bytes`, `lines` | Output recorded per stream. A last line without a newline counts. |
 | `omitted_bytes` | Bytes dropped by `--max-log`. |
 | `cursor` | End of the log: pass to `read --since` to read only what comes after. |
-| `tail` | `wait` only: the last lines, as in `read --json`. |
+| `tail` | `wait` only: the last lines, normalized without color, as in `read --json`. |
 | `warnings` | Human-readable warnings, also printed on stderr in human mode. |

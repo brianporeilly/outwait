@@ -24,6 +24,8 @@ impl State {
     fn ow(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ow"));
         command.env("OUTWAIT_DIR", self.path());
+        // Color depends on these; tests set them where they need them.
+        command.env_remove("NO_COLOR").env_remove("CLICOLOR_FORCE");
         command
     }
 
@@ -428,7 +430,16 @@ fn read_pages_with_max_bytes_and_since() {
     let mut pages = 0;
     loop {
         let since = cursor.to_string();
-        let (reply, code) = state.json(&["read", &id, "--max-bytes", "100K", "--since", &since]);
+        // `--raw`, so the long line isn't cut for display.
+        let (reply, code) = state.json(&[
+            "read",
+            &id,
+            "--raw",
+            "--max-bytes",
+            "100K",
+            "--since",
+            &since,
+        ]);
         assert_eq!(code, 0);
         for line in reply["lines"].as_array().unwrap() {
             text.push_str(line["text"].as_str().unwrap());
@@ -447,17 +458,26 @@ fn read_pages_with_max_bytes_and_since() {
 
     let output = state
         .ow()
-        .args(["read", &id, "--max-bytes", "100K"])
+        .args(["read", &id, "--raw", "--max-bytes", "100K"])
         .output()
         .unwrap();
     assert!(stdout(&output).len() <= 100 * 1024 + 1);
     assert!(stderr(&output).contains(&format!("ow read {id} --since ")));
     let unlimited = state
         .ow()
-        .args(["read", &id, "--max-bytes", "0"])
+        .args(["read", &id, "--raw", "--max-bytes", "0"])
         .output()
         .unwrap();
     assert_eq!(stdout(&unlimited), format!("{long}\n"));
+
+    // Without `--raw`, the line is cut for display.
+    let cut = state
+        .ow()
+        .args(["read", &id, "--max-bytes", "0"])
+        .output()
+        .unwrap();
+    let shown = "x".repeat(2000);
+    assert_eq!(stdout(&cut), format!("{shown} […118000 more chars]\n"));
 }
 
 #[test]
@@ -478,9 +498,95 @@ fn read_json_lines() {
             .find(|line| line["stream"] == stream)
             .map(|line| line["text"].clone())
     };
-    // Raw for now: escapes are kept, invalid UTF-8 is replaced.
-    assert_eq!(text("out").unwrap(), "\u{1b}[1mbold\u{1b}[0m");
+    // Normalized and never colored; invalid UTF-8 is replaced.
+    assert_eq!(text("out").unwrap(), "bold");
     assert_eq!(text("err").unwrap(), "\u{fffd}");
+
+    let (reply, _) = state.json(&["read", &id, "--raw", "--stream", "out"]);
+    assert_eq!(reply["lines"][0]["text"], "\u{1b}[1mbold\u{1b}[0m");
+
+    // Human `--raw` writes the bytes as recorded.
+    let output = state
+        .ow()
+        .args(["read", &id, "--raw", "--stream", "err"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"\xff\n");
+}
+
+/// `ow read ID ARGS...`, returning stdout; fails the test unless it exits with 0.
+fn read(state: &State, id: &str, args: &[&str], env: &[(&str, &str)]) -> String {
+    let output = state
+        .ow()
+        .args(["read", id])
+        .args(args)
+        .envs(env.iter().copied())
+        .output()
+        .expect("ow runs");
+    assert!(output.status.success(), "{output:?}");
+    stdout(&output)
+}
+
+#[test]
+fn read_shows_what_a_terminal_would() {
+    let state = State::new();
+    let id = state.run(
+        "tty",
+        &[],
+        &[
+            r"out:10%\r50%\r100%",
+            r"out:\e]0;title\x07\e[31mred\e[0m",
+            "out:abcdefgh",
+        ],
+    );
+    state.ow().args(["wait", &id]).assert().success();
+
+    // Not a terminal, so no color.
+    assert_eq!(read(&state, &id, &[], &[]), "100%\nred\nabcdefgh\n");
+    let red = "100%\n\u{1b}[31mred\u{1b}[0m\nabcdefgh\n";
+    assert_eq!(read(&state, &id, &["--color", "always"], &[]), red);
+    assert_eq!(read(&state, &id, &[], &[("CLICOLOR_FORCE", "1")]), red);
+    assert_eq!(
+        read(
+            &state,
+            &id,
+            &[],
+            &[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")]
+        ),
+        "100%\nred\nabcdefgh\n"
+    );
+    assert_eq!(
+        read(&state, &id, &["--max-line", "5", "--tail", "1"], &[]),
+        "abcde […3 more chars]\n"
+    );
+    assert_eq!(
+        read(&state, &id, &["--raw", "--head", "2"], &[]),
+        "10%\r50%\r100%\n\u{1b}]0;title\u{7}\u{1b}[31mred\u{1b}[0m\n"
+    );
+}
+
+#[test]
+fn read_timestamps() {
+    let state = State::new();
+    let id = state.run("ts", &[], &["out:a", "out:b"]);
+    state.ow().args(["wait", &id]).assert().success();
+    let elapsed = read(&state, &id, &["--ts", "elapsed"], &[]);
+    assert!(elapsed.starts_with("[00:00."), "{elapsed}");
+    assert!(elapsed.ends_with("] b\n"), "{elapsed}");
+    let delta = read(&state, &id, &["--ts", "delta"], &[]);
+    assert!(delta.starts_with("[+0.000s] a\n[+0."), "{delta}");
+    let abs = read(&state, &id, &["--ts", "abs", "--head", "1"], &[]);
+    assert!(abs.starts_with("[20") && abs.ends_with("Z] a\n"), "{abs}");
+}
+
+#[test]
+fn wait_tail_is_normalized() {
+    let state = State::new();
+    let id = state.run("tail", &[], &[r"out:\e[1mbuilding 1/2\rbuilding 2/2\e[0m"]);
+    let output = state.ow().args(["wait", &id]).output().unwrap();
+    assert!(stdout(&output).starts_with("building 2/2\n"), "{output:?}");
+    let (reply, _) = state.json(&["wait", &id]);
+    assert_eq!(reply["tail"][0]["text"], "building 2/2");
 }
 
 // ---- kill ----

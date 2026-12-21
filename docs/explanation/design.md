@@ -157,14 +157,18 @@ At display time (`--color=auto|always|never`, git/ls semantics):
 
 - `\r`-redrawn lines (progress bars) collapse to their final state.
 - Non-SGR escapes removed (see above); invalid UTF-8 replaced lossily.
-- Overlong lines truncated with a marker.
+- Overlong lines truncated with a marker (`--max-line`, default 2000 characters).
 `--raw` returns exact bytes.
+
+Each line is replayed on a one-line terminal (overwrites, in-line cursor moves and erases
+applied), so the result is what a person would have seen. The exact rules are in the
+[CLI reference](../reference/cli.md#normalized-view).
 
 ### Timestamps on display (`--ts`)
 
-- `elapsed` — `[+02:13.4]` since job start (cheap; default for `--json` lines).
-- `delta` — time since previous line (finds the slow step).
-- `abs` — wall clock, for correlating with other logs.
+- `elapsed` — `[02:13.4]` since job start (JSON lines always carry `ts_s`).
+- `delta` — `[+0.840s]`, time since previous line (finds the slow step).
+- `abs` — `[2026-12-21T14:03:22.120Z]`, wall clock in UTC, for correlating with other logs.
 - `none` — default for human `read`/`watch` (configurable).
 
 ## 4. Waiting and notification
@@ -305,7 +309,7 @@ compatible; removing or changing a field bumps `v`.
 2. Supervisor: spawn with `hybrid`/`pipes`/`pty`, framed log, `exit.json`,
    flock, subreaper, process-group kill. (Done for `pipes`.)
 3. Reader: normalization (CR collapse, escape classes), index, `read`/`status`.
-   (Raw `read` and `status` done.)
+   (Done, except the index.)
 4. `wait`/`watch` with conditions, cursors, inotify follow. (`wait` for exit
    and timeout done, by polling.)
 5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait` and

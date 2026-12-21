@@ -28,3 +28,7 @@ All notable changes to this project are documented here. The format follows
   `--max-bytes`) and `ow kill`, each with `--json`. Human output warns about processes a command
   left behind. Exit codes follow `timeout(1)` (ADR 0012): the command's own code, 124 for a
   timeout, 125 for an outwait failure, 127 when the command couldn't start and 128+N for signal N.
+- `ow read` and the tail of `ow wait` show the normalized view: progress lines redrawn with `\r`
+  show their final state, escape sequences other than colors are removed, colors are kept only on
+  a terminal (`--color`, `NO_COLOR`, `CLICOLOR_FORCE`), and lines over 2000 characters are cut
+  (`--max-line`). `read --raw` shows the output as recorded, and `read --ts` adds timestamps.
