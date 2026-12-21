@@ -293,3 +293,109 @@ fn file_names(dir: &JobDir) -> Vec<String> {
 fn exit_lingering(dir: &JobDir) -> Option<Lingering> {
     dir.exit().unwrap().unwrap().lingering
 }
+
+/// Sets the modification time of every file in `dir` to `age` ago.
+fn age_files(dir: &Path, age: Duration) {
+    let when = std::time::SystemTime::now() - age;
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            age_files(&entry.path(), age);
+        } else {
+            File::options()
+                .append(true)
+                .open(entry.path())
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn gc_keeps_running_and_recent_jobs_and_the_newest_of_each_name() {
+    let state = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    for name in ["build", "build", "build", "test"] {
+        let mut spec = testbin_spec(&["out:x"]);
+        spec.name = Some(name.into());
+        let dir = create(state.path(), &spec).unwrap();
+        supervisor::run(dir.path(), &mut Vec::new()).unwrap();
+        ids.push(dir.meta().unwrap().id);
+    }
+    assert_eq!(ids, ["build-1", "build-2", "build-3", "test-1"]);
+    // Ended a minute ago: too recent for an hour, old enough for zero.
+    for id in &ids {
+        age_files(
+            &state.path().join(JOBS_DIR).join(id),
+            Duration::from_secs(60),
+        );
+    }
+    let hour = GcOptions::new(Duration::from_hours(1), 0, false);
+    let report = gc(state.path(), &hour).unwrap();
+    assert_eq!(report.removed, []);
+    assert_eq!(report.kept, 4);
+
+    let dry = GcOptions::new(Duration::ZERO, 1, true);
+    let report = gc(state.path(), &dry).unwrap();
+    let removed: Vec<_> = report.removed.iter().map(|job| job.id.as_str()).collect();
+    assert_eq!(removed, ["build-1", "build-2"]);
+    assert!(report.removed.iter().all(|job| job.bytes > 0));
+    assert_eq!(
+        list(state.path()).unwrap().len(),
+        4,
+        "a dry run removes nothing"
+    );
+
+    let report = gc(state.path(), &GcOptions::new(Duration::ZERO, 1, false)).unwrap();
+    assert_eq!(report.removed.len(), 2);
+    assert_eq!(report.kept, 2);
+    assert!(report.failed.is_empty());
+    let mut left: Vec<_> = list(state.path())
+        .unwrap()
+        .iter()
+        .map(|dir| dir.meta().unwrap().id)
+        .collect();
+    left.sort();
+    assert_eq!(left, ["build-3", "test-1"]);
+    // Numbering goes on from the kept job.
+    let mut spec = JobSpec::new(["true"], ".");
+    spec.name = Some("build".into());
+    assert_eq!(
+        create(state.path(), &spec).unwrap().meta().unwrap().id,
+        "build-4"
+    );
+}
+
+#[test]
+fn gc_removes_jobs_that_never_started_only_after_an_hour() {
+    let state = tempfile::tempdir().unwrap();
+    let fresh = create(state.path(), &JobSpec::new(["true"], ".")).unwrap();
+    let abandoned = create(state.path(), &JobSpec::new(["true"], ".")).unwrap();
+    age_files(abandoned.path(), Duration::from_hours(2));
+    let abandoned_id = abandoned.meta().unwrap().id;
+    // A removal that was interrupted.
+    let leftover = state.path().join(JOBS_DIR).join(".removing-x");
+    fs::create_dir_all(leftover.join("log")).unwrap();
+
+    let report = gc(state.path(), &GcOptions::new(Duration::ZERO, 0, false)).unwrap();
+    let removed: Vec<_> = report.removed.iter().map(|job| job.id.as_str()).collect();
+    assert_eq!(removed, [abandoned_id.as_str()]);
+    assert_eq!(report.kept, 1);
+    assert!(fresh.path().exists());
+    assert!(!abandoned.path().exists());
+    assert!(!leftover.exists());
+}
+
+#[test]
+fn gc_never_removes_a_running_job() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = create(state.path(), &JobSpec::new(["true"], ".")).unwrap();
+    // A supervisor that holds the lock.
+    let lock = File::create(dir.file(files::LOCK)).unwrap();
+    lock.lock().unwrap();
+    age_files(dir.path(), Duration::from_hours(30 * 24));
+    let report = gc(state.path(), &GcOptions::new(Duration::ZERO, 0, false)).unwrap();
+    assert_eq!(report.removed, []);
+    assert!(dir.path().exists());
+}

@@ -34,6 +34,10 @@ A name is 1 to 64 ASCII letters, digits, `_`, `.` or `-`, starting with a letter
 anything else fails with `invalid_name`. The id is also the directory name. Creating the
 directory is what claims an id, so two jobs started at once never share one.
 
+Entries of `<state>/jobs/` whose name starts with `.` are not jobs: `ow gc` renames a job to
+`.removing-<id>` before deleting it, and deletes such leftovers on its next run. Readers skip
+them.
+
 ## Files
 
 | Path | Written by | When | Contents |

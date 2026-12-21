@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-/// Parses `500ms`, `10s`, `1.5s`, `2m`, `1h` or a bare number of seconds.
+/// Parses `500ms`, `10s`, `1.5s`, `2m`, `1h`, `7d` or a bare number of seconds.
 pub(crate) fn parse_duration(text: &str) -> Result<Duration, String> {
-    let error = || format!("invalid duration `{text}`: use for example 500ms, 10s, 2m or 1h");
+    let error = || format!("invalid duration `{text}`: use for example 500ms, 10s, 2m, 1h or 7d");
     let split = text
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(text.len());
@@ -15,6 +15,7 @@ pub(crate) fn parse_duration(text: &str) -> Result<Duration, String> {
         "" | "s" => value,
         "m" => value * 60.0,
         "h" => value * 3600.0,
+        "d" => value * 86400.0,
         _ => return Err(error()),
     };
     Duration::try_from_secs_f64(seconds).map_err(|_| error())
@@ -39,7 +40,7 @@ pub(crate) fn parse_size(text: &str) -> Result<u64, String> {
     value.checked_mul(1 << shift).ok_or_else(error)
 }
 
-/// `0.8s`, `12.3s`, `3m12s`, `1h02m`.
+/// `0.8s`, `12.3s`, `3m12s`, `1h02m`, `3d04h`.
 pub(crate) fn format_duration(seconds: f64) -> String {
     if seconds < 60.0 {
         return format!("{seconds:.1}s");
@@ -52,8 +53,10 @@ pub(crate) fn format_duration(seconds: f64) -> String {
     let whole = seconds as u64;
     if whole < 3600 {
         format!("{}m{:02}s", whole / 60, whole % 60)
-    } else {
+    } else if whole < 86400 {
         format!("{}h{:02}m", whole / 3600, (whole % 3600) / 60)
+    } else {
+        format!("{}d{:02}h", whole / 86400, (whole % 86400) / 3600)
     }
 }
 
@@ -84,6 +87,7 @@ mod tests {
         assert_eq!(parse_duration("1.5s"), Ok(Duration::from_millis(1500)));
         assert_eq!(parse_duration("2m"), Ok(Duration::from_secs(120)));
         assert_eq!(parse_duration("1h"), Ok(Duration::from_secs(3600)));
+        assert_eq!(parse_duration("7d"), Ok(Duration::from_hours(7 * 24)));
         for bad in ["", "s", "10x", "-1s", "1e3", "1.2.3s"] {
             assert!(parse_duration(bad).is_err(), "{bad}");
         }
@@ -104,6 +108,10 @@ mod tests {
     fn formats() {
         assert_eq!(format_duration(0.84), "0.8s");
         assert_eq!(format_duration(192.4), "3m12s");
+        assert_eq!(
+            format_duration(3.0 * 86400.0 + 4.0 * 3600.0 + 59.0),
+            "3d04h"
+        );
         assert_eq!(format_duration(3720.0), "1h02m");
         assert_eq!(format_size(912), "912 B");
         assert_eq!(format_size(49_357), "48.2 KiB");

@@ -47,6 +47,13 @@ impl State {
             .to_owned()
     }
 
+    /// Runs a job and waits for it to finish; returns its id.
+    fn finished(&self, name: &str, steps: &[&str]) -> String {
+        let id = self.run(name, &[], steps);
+        self.ow().args(["wait", &id]).output().expect("ow waits");
+        id
+    }
+
     /// `ow COMMAND --json ARGS...`, parsed; also returns the exit code.
     fn json(&self, args: &[&str]) -> (Value, i32) {
         let (command, rest) = args.split_first().expect("a subcommand");
@@ -902,6 +909,106 @@ fn watch_timeout() {
         stderr(&output).starts_with("timed out waiting after 0.2s: "),
         "{output:?}"
     );
+}
+
+// ---- ls and gc ----
+
+#[test]
+fn ls_lists_newest_first_with_filters() {
+    let state = State::new();
+    let first = state.finished("build", &["exit:3"]);
+    let second = state.finished("build", &["exit:0"]);
+    let other = state.finished("test", &["exit:0"]);
+    let running = state.run("server", &[], &["sleep:60000"]);
+    let (reply, code) = state.json(&["ls"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["v"], 1);
+    let ids: Vec<&str> = reply["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [&*running, &*other, &*second, &*first]);
+    assert_eq!(reply["jobs"][0]["state"], "running");
+    assert_eq!(reply["jobs"][3]["exit_code"], 3);
+    assert!(reply["jobs"][3]["disk_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(reply["more"], 0);
+
+    let (reply, _) = state.json(&["ls", "--name", "build", "--limit", "1"]);
+    assert_eq!(reply["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["jobs"][0]["id"], &*second);
+    assert_eq!(reply["more"], 1);
+    let (reply, _) = state.json(&["ls", "--state", "running,lost"]);
+    assert_eq!(reply["jobs"].as_array().unwrap().len(), 1);
+    // Jobs here start in the test's own directory, not in the state directory.
+    let here = state
+        .ow()
+        .current_dir(state.path())
+        .args(["ls", "--here", "--json"])
+        .output()
+        .unwrap();
+    let here: Value = serde_json::from_slice(&here.stdout).unwrap();
+    assert_eq!(here["jobs"].as_array().unwrap().len(), 0);
+
+    let table = state.ow().arg("ls").output().unwrap();
+    let table = stdout(&table);
+    let lines: Vec<&str> = table.lines().collect();
+    assert!(lines[0].starts_with("ID "), "{table}");
+    assert!(lines[1].starts_with(&format!("{running} ")), "{table}");
+    assert!(lines[1].contains(" running "), "{table}");
+    state.ow().args(["kill", &running]).assert().success();
+}
+
+#[test]
+fn ls_with_no_jobs() {
+    let state = State::new();
+    let output = state.ow().arg("ls").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "");
+    assert_eq!(stderr(&output), "no jobs\n");
+}
+
+#[test]
+fn gc_removes_old_finished_jobs() {
+    let state = State::new();
+    for _ in 0..3 {
+        state.finished("build", &["out:x"]);
+    }
+    let running = state.run("server", &[], &["sleep:60000"]);
+    // Nothing is a week old.
+    let (reply, code) = state.json(&["gc"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["removed"], serde_json::json!([]));
+    assert_eq!(reply["kept"], 4);
+
+    let output = state
+        .ow()
+        .args(["gc", "--older-than", "0", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[0].starts_with("would remove build-1 ("), "{text}");
+    assert!(lines[1].starts_with("would remove build-2 ("), "{text}");
+    assert!(lines[2].starts_with("would remove 2 jobs, "), "{text}");
+    assert!(lines[2].ends_with("; kept 2 jobs"), "{text}");
+
+    let (reply, code) = state.json(&["gc", "--older-than", "0"]);
+    assert_eq!(code, 0);
+    let removed: Vec<&str> = reply["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(removed, ["build-1", "build-2"]);
+    assert!(reply["freed_bytes"].as_u64().unwrap() > 0);
+    // `build` still finds the newest build, and the running job is untouched.
+    state.ow().args(["status", "build"]).assert().success();
+    state.ow().args(["status", &running]).assert().success();
+    state.ow().args(["kill", &running]).assert().success();
 }
 
 // ---- kill ----

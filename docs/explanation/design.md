@@ -316,7 +316,7 @@ compatible; removing or changing a field bumps `v`.
    `--probe` and `--since-last`.)
 5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait`,
    `run --until` and events.jsonl done.)
-6. `ls`, `gc`, `rerun`, `send`.
+6. `ls`, `gc`, `rerun`, `send`. (`ls` and `gc` done.)
 7. MCP wrapper + harness snippets.
 
 ## 9. Prior art
