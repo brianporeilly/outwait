@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format follows
 - Tags: `ow run --tag TAG` or the `OUTWAIT_TAGS` variable marks jobs, `ow ls --tag` lists them and
   `ow kill --tag` stops them all, for example when an agent session ends. Job reports, `ls --json` and
   `meta.json` have a new `tags` field.
+- `--tail all` for `wait` and `run --wait`: with `--timeout`, a quick command returns its output in full,
+  and a slow one returns a job id and goes on.
+
+### Changed
+
+- The output in a wait's report is limited to 16 KiB by default, also over MCP. `--max-bytes` changes the
+  limit, and the new `tail_truncated` field says when lines were left out.
 
 ## [0.1.0] - 2026-12-22
 

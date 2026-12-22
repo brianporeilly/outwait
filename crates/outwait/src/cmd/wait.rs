@@ -10,8 +10,8 @@ use regex::Regex;
 
 use crate::Failure;
 use crate::display::ColorChoice;
-use crate::report::Report;
-use crate::units::parse_duration;
+use crate::report::{Report, TailLimit};
+use crate::units::{parse_duration, parse_size};
 
 /// How long `wait` waits without `--timeout`: under the 10-minute limit that agent harnesses
 /// commonly put on a tool call, so a waiting agent gets control back and can call `wait` again.
@@ -32,6 +32,23 @@ fn parse_timeout(text: &str) -> Result<Timeout, String> {
     }
 }
 
+/// How much output a wait's report includes by default, in bytes: it often goes straight into a
+/// model's context.
+pub(crate) const DEFAULT_MAX_BYTES: usize = 16 << 10;
+
+fn parse_tail(text: &str) -> Result<usize, String> {
+    if text == "all" {
+        Ok(usize::MAX)
+    } else {
+        text.parse()
+            .map_err(|_| format!("`{text}` is not a number of lines or `all`"))
+    }
+}
+
+fn parse_max_bytes(text: &str) -> Result<usize, String> {
+    parse_size(text).map(|size| usize::try_from(size).unwrap_or(usize::MAX))
+}
+
 /// Options shared by `wait` and `run`.
 #[derive(Debug, Args)]
 pub(crate) struct WaitOptions {
@@ -49,9 +66,12 @@ pub(crate) struct WaitOptions {
     /// leaves the job running.
     #[arg(long, value_name = "DURATION|none", value_parser = parse_timeout)]
     timeout: Option<Timeout>,
-    /// How many of the last lines of output to include.
-    #[arg(long, value_name = "N", default_value_t = 10)]
+    /// How many of the last lines of output to include, or `all`.
+    #[arg(long, value_name = "N|all", default_value = "10", value_parser = parse_tail)]
     tail: usize,
+    /// Include at most about this much output, leaving out the oldest lines; 0 for no limit.
+    #[arg(long, value_name = "SIZE", default_value = "16K", value_parser = parse_max_bytes)]
+    max_bytes: usize,
 }
 
 impl WaitOptions {
@@ -91,11 +111,11 @@ pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
     )
 }
 
-/// Waits on the job, then reports on it with its last `tail` lines.
+/// Waits on the job, then reports on it with the end of its output.
 pub(crate) fn wait_report(
     dir: &JobDir,
     conditions: &Conditions,
-    tail: usize,
+    tail: TailLimit,
 ) -> Result<(Outcome, Report), Failure> {
     let outcome = wait::wait(dir, conditions)?;
     let mut report = Report::build(dir, Some(outcome.fired), Some(tail))?;
@@ -123,7 +143,15 @@ pub(crate) fn wait_and_report(
         since,
         cancel: None,
     };
-    let (outcome, report) = wait_report(dir, &conditions, options.tail)?;
+    let (outcome, report) = wait_report(
+        dir,
+        &conditions,
+        TailLimit {
+            lines: options.tail,
+            max_bytes: options.max_bytes,
+            json,
+        },
+    )?;
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
     if json {
         report.print_json(&mut out)?;

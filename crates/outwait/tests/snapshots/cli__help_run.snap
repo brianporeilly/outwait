@@ -23,6 +23,7 @@ Options:
       --fail-on <REGEX>          Stop waiting when a line of output matches this regular expression, as a failure (exits with 1). Checked before `--until`
       --stall <DURATION>         Stop waiting when the job has written nothing for this long (exits with 124)
       --timeout <DURATION|none>  Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
-      --tail <N>                 How many of the last lines of output to include [default: 10]
+      --tail <N|all>             How many of the last lines of output to include, or `all` [default: 10]
+      --max-bytes <SIZE>         Include at most about this much output, leaving out the oldest lines; 0 for no limit [default: 16K]
       --json                     Print one JSON object
   -h, --help                     Print help

@@ -91,7 +91,27 @@ Add the rules from [agent instructions](../reference/agent-instructions.md) to t
 reworded for the tools: start long commands with `start_job`, wait with `wait_job`, read slices
 with `read_job`, and stop with `stop_job`.
 
-## 4. Events instead of waiting (optional)
+## 4. Detach slow shell commands (optional)
+
+If the harness has its own shell tool with a time limit, it can detach from a slow command instead of
+killing it. The agent then doesn't have to guess which commands are slow:
+
+```python
+@tool
+def shell(script: str) -> dict:
+    """Run a shell script. Returns its output and exit code if it finishes within 100 seconds.
+
+    If "fired" is "timeout", it is still running as the job "id", and "tail" is its output so far:
+    use wait_job to wait for it, read_job to read more, or stop_job to stop it.
+    """
+    limits = ["--timeout", "100s", "--tail", "all", "--max-bytes", "16K"]
+    return ow("run", "--wait", *limits, "--", "sh", "-c", script)
+```
+
+If `tail_truncated` is true, the output was longer: `read_job` has the rest. To stop what is still running
+when the session ends, see [clean up after an agent session](clean-up-after-a-session.md).
+
+## 5. Events instead of waiting (optional)
 
 A harness that runs its own event loop can follow a job in a thread and inject events into the
 conversation. `ow watch JOB --json` prints one JSON object per line of output, then one with

@@ -5,12 +5,12 @@ for flags; this page adds output formats, exit codes and behavior. Implemented i
 crate (`crates/outwait/src`).
 
 ```text
-ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--io hybrid|pty|pipes]
+ow run    [--name NAME] [--tag TAG,…]... [--env KEY=VALUE]... [--cwd DIR] [--io hybrid|pty|pipes]
           [--color-env default|off|force] [--reap[=GRACE]] [--max-log SIZE] [--wait] [--until REGEX]
-          [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none] [--tail N]
-          [--json] [--] COMMAND [ARGS]...
+          [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none] [--tail N|all]
+          [--max-bytes SIZE] [--json] [--] COMMAND [ARGS]...
 ow wait   ID [--until REGEX] [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none]
-          [--since CURSOR] [--tail N] [--json]
+          [--since CURSOR] [--tail N|all] [--max-bytes SIZE] [--json]
 ow status ID [--json]
 ow read   ID [--grep REGEX [-C N] [-B N] [-A N]] [--head N | --tail N]
           [--stream out|err|both] [--since CURSOR]
@@ -18,8 +18,8 @@ ow read   ID [--grep REGEX [-C N] [-B N] [-A N]] [--head N | --tail N]
           [--ts none|elapsed|delta|abs] [--json]
 ow watch  ID [--grep REGEX] [--stream out|err|both] [--since CURSOR] [--timeout DURATION]
           [--raw | [--color auto|always|never] [--max-line N]] [--ts …] [--json]
-ow kill   ID [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
-ow ls     [--here] [--name NAME] [--state STATE,…] [--limit N | --all] [--json]
+ow kill   ID | --tag TAG [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
+ow ls     [--here] [--name NAME] [--tag TAG] [--state STATE,…] [--limit N | --all] [--json]
 ow gc     [--older-than DURATION] [--keep N] [--dry-run] [--json]
 ow mcp
 ```
@@ -93,7 +93,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--max-log SIZE` | Cap the output log. The start and the newest output are kept; the middle is dropped and counted in `omitted_bytes`. |
 | `--wait` | Wait for the command to exit and report as `ow wait` does, with the same exit code. |
 | `--until`, `--fail-on`, `--stall` | As for `ow wait`; each makes `run` wait. |
-| `--timeout`, `--tail` | As for `ow wait`; refused unless `run` waits. |
+| `--timeout`, `--tail`, `--max-bytes` | As for `ow wait`; refused unless `run` waits. |
 
 Human output: the job id on stdout, and a hint on stderr. JSON:
 
@@ -213,8 +213,24 @@ timed out waiting after 9m00s: build-1 is running after 14m12s
 note: build-1 is still running; `ow wait build-1` waits again (the default; `--timeout none` waits until it exits)
 ```
 
-Human output: the last `--tail` lines of output (default 10, [normalized](#normalized-view), with
-colors as `--color auto` decides) on stdout, then one line such as
+### Output in the report
+
+A wait's report ends with the last `--tail` lines of output (default 10, `all` for every line),
+[normalized](#normalized-view). `--max-bytes` (default `16K`, `0` for no limit) caps their total size as
+printed, in JSON form with `--json`, by leaving out the oldest lines. At least one line is always kept.
+If it left any out, `tail_truncated` is `true` in JSON, and a note says so in human mode.
+
+With `--tail all`, `"tail_truncated": false` means `tail` has all the output, except what is cut from
+lines over 2000 characters and what `omitted_bytes` counts. So this returns a quick command's
+output in full, and hands back a job id for a slow one, which keeps running:
+
+```sh
+ow run --wait --tail all --timeout 100s --json -- make test
+```
+
+The rest of the report isn't limited; it includes the whole command in `argv`.
+
+Human output: those lines (with colors as `--color auto` decides) on stdout, then one line such as
 `build-1 exited with code 2 after 41.3s`. Warnings about [lingering
 processes](../explanation/decisions/0011-a-job-ends-twice.md) go to stderr:
 
@@ -482,6 +498,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
   "omitted_bytes": 0,
   "cursor": 49123,
   "tail": [{"stream": "out", "text": "done", "ts_s": 41.2, "partial": false}],
+  "tail_truncated": false,
   "warnings": ["the command exited but left 1 process running (pid 41301); stop it with `ow kill build-1`"]
 }
 ```
@@ -505,5 +522,6 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `bytes`, `lines` | Output recorded per stream. A last line without a newline counts. |
 | `omitted_bytes` | Bytes dropped by `--max-log`. |
 | `cursor` | End of the log: pass to `read --since` to read only what comes after. |
-| `tail` | `wait` only: the last lines, normalized without color, as in `read --json`. |
+| `tail` | `wait` only: the last lines, normalized without color, as in `read --json` ([output in the report](#output-in-the-report)). |
+| `tail_truncated` | `wait` only: `--max-bytes` left out lines that `--tail` asked for. |
 | `warnings` | Human-readable warnings, also printed on stderr in human mode. |

@@ -25,10 +25,15 @@ Options:
       --timeout <DURATION|none>
           Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
 
-      --tail <N>
-          How many of the last lines of output to include
+      --tail <N|all>
+          How many of the last lines of output to include, or `all`
           
           [default: 10]
+
+      --max-bytes <SIZE>
+          Include at most about this much output, leaving out the oldest lines; 0 for no limit
+          
+          [default: 16K]
 
       --since <CURSOR>
           Match output from this cursor on (from an earlier `wait`, `read` or `status`)

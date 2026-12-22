@@ -19,10 +19,10 @@ use serde_json::{Map, Value, json};
 use crate::Failure;
 use crate::cmd::ls::{Filter, StateArg};
 use crate::cmd::read::{GrepReply, StreamArg};
-use crate::cmd::wait::wait_report;
+use crate::cmd::wait::{DEFAULT_MAX_BYTES, wait_report};
 use crate::cmd::{find, kill, ls, read, run};
 use crate::display::Render;
-use crate::report::{Report, now_unix_ms};
+use crate::report::{Report, TailLimit, now_unix_ms};
 
 /// How long a wait lasts by default: under the 60 seconds after which common clients give up on a
 /// tool call.
@@ -31,8 +31,6 @@ const DEFAULT_TIMEOUT_S: f64 = 50.0;
 const MAX_DURATION: Duration = Duration::from_hours(365 * 24);
 /// Lines of output in a wait's report by default.
 const DEFAULT_TAIL: usize = 10;
-/// How much output `read` returns by default, before it is wrapped in JSON.
-const DEFAULT_MAX_BYTES: usize = 16 << 10;
 /// Jobs `list` returns by default.
 const DEFAULT_LIMIT: usize = 20;
 /// How long `kill` waits before `SIGKILL` by default.
@@ -137,6 +135,7 @@ struct RunInput {
     stall_s: Option<f64>,
     timeout_s: Option<f64>,
     tail: Option<usize>,
+    max_bytes: Option<usize>,
 }
 
 fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
@@ -166,15 +165,19 @@ fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
         stall_s: input.stall_s,
         timeout_s: input.timeout_s,
         tail: input.tail,
+        max_bytes: input.max_bytes,
         ..WaitInput::default()
     };
     let waits = input.wait
         || wait_options.until.is_some()
         || wait_options.fail_on.is_some()
         || wait_options.stall_s.is_some();
-    if !waits && (wait_options.timeout_s.is_some() || wait_options.tail.is_some()) {
+    let needs_wait = wait_options.timeout_s.is_some()
+        || wait_options.tail.is_some()
+        || wait_options.max_bytes.is_some();
+    if needs_wait && !waits {
         return Err(Failure::invalid_arguments(
-            "`timeout_s` and `tail` need `wait`, `until`, `fail_on` or `stall_s`",
+            "`timeout_s`, `tail` and `max_bytes` need `wait`, `until`, `fail_on` or `stall_s`",
         ));
     }
     // Before the job starts, so a mistake in them doesn't leave one running.
@@ -196,7 +199,7 @@ fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
         .transpose()?;
     match run::start(spec, waits)? {
         (_, Some(started)) if !waits => reply(&started),
-        (dir, _) => wait_on(&dir, &conditions, wait_options.tail),
+        (dir, _) => wait_on(&dir, &conditions, wait_options.tail_limit()),
     }
 }
 
@@ -211,9 +214,18 @@ struct WaitInput {
     #[serde(default)]
     since: u64,
     tail: Option<usize>,
+    max_bytes: Option<usize>,
 }
 
 impl WaitInput {
+    fn tail_limit(&self) -> TailLimit {
+        TailLimit {
+            lines: self.tail.unwrap_or(DEFAULT_TAIL),
+            max_bytes: self.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
+            json: true,
+        }
+    }
+
     fn conditions(&self, cancel: &Arc<AtomicBool>) -> Result<Conditions, Failure> {
         Ok(Conditions {
             until: regex("until", self.until.as_deref())?,
@@ -234,11 +246,11 @@ impl WaitInput {
 
 fn wait(input: &WaitInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
     let conditions = input.conditions(cancel)?;
-    wait_on(&find(&input.id)?, &conditions, input.tail)
+    wait_on(&find(&input.id)?, &conditions, input.tail_limit())
 }
 
-fn wait_on(dir: &JobDir, conditions: &Conditions, tail: Option<usize>) -> Result<Value, Failure> {
-    let (_, report) = wait_report(dir, conditions, tail.unwrap_or(DEFAULT_TAIL))?;
+fn wait_on(dir: &JobDir, conditions: &Conditions, tail: TailLimit) -> Result<Value, Failure> {
+    let (_, report) = wait_report(dir, conditions, tail)?;
     reply(&report)
 }
 
@@ -389,7 +401,8 @@ fn wait_properties() -> Map<String, Value> {
         "fail_on": text("Regular expression: return when a line matches, as a failure (`fired`: `fail_match`)."),
         "stall_s": duration("Return when the job has written nothing for this many seconds (`fired`: `stall`)."),
         "timeout_s": duration("Return after this many seconds, leaving the job running (`fired`: `timeout`). Default 50. Keep it below your client's limit for a tool call."),
-        "tail": count("How many of the last lines of output to include. Default 10."),
+        "tail": count("How many of the last lines of output to include. Default 10. Use a large number for all output that fits `max_bytes`."),
+        "max_bytes": count("Include at most about this much output, leaving out the oldest lines (`tail_truncated`). Default 16384; 0 for no limit."),
     });
     match properties {
         Value::Object(properties) => properties,

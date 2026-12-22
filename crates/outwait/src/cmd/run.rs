@@ -20,7 +20,7 @@ use crate::units::{parse_duration, parse_size};
     clap::ArgGroup::new("waiting").args(["wait", "until", "fail_on", "stall"]).multiple(true)
 ))]
 #[command(group(
-    clap::ArgGroup::new("wait_options").args(["timeout", "tail"]).multiple(true).requires("waiting")
+    clap::ArgGroup::new("wait_options").args(["timeout", "tail", "max_bytes"]).multiple(true).requires("waiting")
 ))]
 pub(crate) struct RunArgs {
     /// Name the job; its id becomes NAME-1, NAME-2, ...

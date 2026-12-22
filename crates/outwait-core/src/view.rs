@@ -97,25 +97,55 @@ pub struct Summary {
     pub omitted_bytes: u64,
     /// The last lines asked for, oldest first.
     pub tail: Vec<Line>,
+    /// The byte limit dropped lines that the line limit had room for.
+    pub tail_truncated: bool,
 }
 
-/// Reads the whole log in `log_dir` and returns its totals and its last `tail` lines from
-/// `streams`. A log that doesn't exist yet reads as empty.
+/// How much of the end of the log [`summarize`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tail {
+    /// At most this many lines.
+    pub lines: usize,
+    /// At most this many bytes of recorded text (`0` means no limit), but at least one line.
+    pub bytes: usize,
+}
+
+impl Tail {
+    /// No lines, only the totals.
+    pub const NONE: Self = Self { lines: 0, bytes: 0 };
+}
+
+/// Reads the whole log in `log_dir` and returns its totals and its last lines from `streams`, as
+/// many as `tail` allows. A log that doesn't exist yet reads as empty.
 ///
 /// # Errors
 ///
 /// Errors from [`LogReader::read`].
-pub fn summarize(log_dir: &Path, tail: usize, streams: Streams) -> Result<Summary, LogError> {
+pub fn summarize(log_dir: &Path, tail: Tail, streams: Streams) -> Result<Summary, LogError> {
     let mut summary = Summary::default();
     let mut lines = Assembler::default();
-    let mut kept = VecDeque::with_capacity(tail.min(1024));
+    let mut kept: VecDeque<Line> = VecDeque::with_capacity(tail.lines.min(1024));
+    let mut kept_bytes = 0;
+    let mut truncated = false;
     let mut keep = |line: Line| {
-        if streams.includes(line.stream) && tail > 0 {
-            if kept.len() == tail {
-                kept.pop_front();
-            }
-            kept.push_back(line);
+        if !streams.includes(line.stream) || tail.lines == 0 {
+            return;
         }
+        if kept.len() == tail.lines
+            && let Some(oldest) = kept.pop_front()
+        {
+            kept_bytes -= oldest.text.len();
+        }
+        kept_bytes += line.text.len();
+        kept.push_back(line);
+        while tail.bytes > 0 && kept_bytes > tail.bytes && kept.len() > 1 {
+            if let Some(oldest) = kept.pop_front() {
+                kept_bytes -= oldest.text.len();
+                truncated = true;
+            }
+        }
+        // Enough lines came after the ones dropped, so none is missing.
+        truncated &= kept.len() < tail.lines;
     };
     let end = scan(log_dir, 0, |item| match item {
         Item::Record(record) => {
@@ -142,6 +172,7 @@ pub fn summarize(log_dir: &Path, tail: usize, streams: Streams) -> Result<Summar
     });
     summary.end = end;
     summary.tail = kept.into();
+    summary.tail_truncated = truncated;
     Ok(summary)
 }
 
@@ -703,7 +734,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [b"4", b"5"]
         );
-        let summary = summarize(dir.path(), 0, Streams::Both).unwrap();
+        let summary = summarize(dir.path(), Tail::NONE, Streams::Both).unwrap();
         assert_eq!(tail.next, summary.end);
     }
 
@@ -748,7 +779,7 @@ mod tests {
     #[test]
     fn summarizes() {
         let dir = log(&[(O, "a\nb\n"), (E, "e"), (O, "c")]);
-        let summary = summarize(dir.path(), 2, Streams::Both).unwrap();
+        let summary = summarize(dir.path(), Tail { lines: 2, bytes: 0 }, Streams::Both).unwrap();
         assert_eq!(summary.bytes, Counts { out: 5, err: 1 });
         assert_eq!(summary.lines, Counts { out: 3, err: 1 });
         assert_eq!(summary.last_output_ns, Some(2000));
@@ -759,11 +790,27 @@ mod tests {
     }
 
     #[test]
+    fn summarize_limits_the_tail_by_bytes() {
+        let dir = log(&[(O, "aaaaaaaa\nbb\ncc\ndd\n")]);
+        let tail = |lines, bytes| {
+            let summary = summarize(dir.path(), Tail { lines, bytes }, Streams::Both).unwrap();
+            let texts = texts(&summary.tail).into_iter().map(|(_, text, _)| text);
+            (texts.collect::<Vec<_>>().join(" "), summary.tail_truncated)
+        };
+        assert_eq!(tail(usize::MAX, 0), ("aaaaaaaa bb cc dd".into(), false));
+        assert_eq!(tail(4, 14), ("aaaaaaaa bb cc dd".into(), false));
+        assert_eq!(tail(4, 13), ("bb cc dd".into(), true));
+        assert_eq!(tail(4, 1), ("dd".into(), true));
+        // The first line was over the limit, but wasn't asked for in the end.
+        assert_eq!(tail(3, 9), ("bb cc dd".into(), false));
+    }
+
+    #[test]
     fn a_missing_log_is_empty() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("log");
         assert_eq!(
-            summarize(&missing, 5, Streams::Both).unwrap(),
+            summarize(&missing, Tail { lines: 5, bytes: 0 }, Streams::Both).unwrap(),
             Summary::default()
         );
         assert_eq!(
