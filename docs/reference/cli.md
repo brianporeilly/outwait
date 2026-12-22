@@ -6,7 +6,7 @@ crate (`crates/outwait/src`).
 
 ```text
 ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--io hybrid|pty|pipes]
-          [--reap[=GRACE]] [--max-log SIZE] [--wait] [--until REGEX]
+          [--color-env default|off|force] [--reap[=GRACE]] [--max-log SIZE] [--wait] [--until REGEX]
           [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none] [--tail N]
           [--json] [--] COMMAND [ARGS]...
 ow wait   ID [--until REGEX] [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none]
@@ -85,6 +85,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--env KEY=VALUE` | Set a variable for the command; repeatable. The rest of the environment is inherited. |
 | `--cwd DIR` | Working directory for the command. Default: the current one. |
 | `--io hybrid\|pty\|pipes` | How the command is connected; see [I/O modes](#io-modes). Default `hybrid`. |
+| `--color-env default\|off\|force` | Whether the command's environment asks for color; see [Color](#color). Default `default`. |
 | `--reap[=GRACE]` | `GRACE` (default `5s`) after the command exits, stop the processes it left behind: `SIGTERM`, then `SIGKILL` 5 s later. Needs `=` for the value. |
 | `--max-log SIZE` | Cap the output log. The start and the newest output are kept; the middle is dropped and counted in `omitted_bytes`. |
 | `--wait` | Wait for the command to exit and report as `ow wait` does, with the same exit code. |
@@ -117,6 +118,23 @@ When it waits, the output is `ow wait`'s instead. A command that can't start is 
   have a warning; `pty` exits with 127.
 
 Why: [ADR 0014](../explanation/decisions/0014-stdout-is-a-terminal-by-default.md).
+
+### Color
+
+Color is recorded as written and removed when shown, unless `read --color` keeps it, so most jobs
+need no setting. `--color-env` changes what the command itself does, through variables that many
+programs follow:
+
+| `--color-env` | Sets | Removes |
+| --- | --- | --- |
+| `default` | nothing | nothing |
+| `off` | `NO_COLOR=1`, `CLICOLOR=0`, `CARGO_TERM_COLOR=never`, `TERM=dumb` | `CLICOLOR_FORCE`, `FORCE_COLOR` |
+| `force` | `CLICOLOR=1`, `CLICOLOR_FORCE=1`, `FORCE_COLOR=1`, `CARGO_TERM_COLOR=always`, `TERM=xterm-256color` | `NO_COLOR` |
+
+- `off` also stops many progress bars and redraws, because of `TERM=dumb`.
+- `force` colors what programs write to a pipe: stderr with `--io hybrid`, everything with
+  `--io pipes`.
+- `--env` wins over both. Programs that follow none of these variables need their own flag.
 
 ## `ow wait`
 

@@ -24,6 +24,53 @@ pub enum IoMode {
     Pipes,
 }
 
+/// Whether the command's environment asks it for color.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ColorEnv {
+    /// Leaves it to the inherited environment and to whether the output is a terminal.
+    #[default]
+    Default,
+    /// Asks programs not to use color.
+    Off,
+    /// Asks programs to use color even where they don't write to a terminal.
+    Force,
+}
+
+impl ColorEnv {
+    /// The variables to set, and the inherited ones to remove because they say the opposite.
+    pub(crate) fn variables(
+        self,
+    ) -> (
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+    ) {
+        match self {
+            Self::Default => (&[], &[]),
+            Self::Off => (
+                &[
+                    ("NO_COLOR", "1"),
+                    ("CLICOLOR", "0"),
+                    ("CARGO_TERM_COLOR", "never"),
+                    ("TERM", "dumb"),
+                ],
+                &["CLICOLOR_FORCE", "FORCE_COLOR"],
+            ),
+            Self::Force => (
+                &[
+                    ("CLICOLOR", "1"),
+                    ("CLICOLOR_FORCE", "1"),
+                    ("FORCE_COLOR", "1"),
+                    ("CARGO_TERM_COLOR", "always"),
+                    ("TERM", "xterm-256color"),
+                ],
+                &["NO_COLOR"],
+            ),
+        }
+    }
+}
+
 /// `meta.json`: what to run, written once before the supervisor starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -52,6 +99,9 @@ pub struct Meta {
     /// in milliseconds. `None` reports them without stopping them.
     #[serde(default)]
     pub reap_after_ms: Option<u64>,
+    /// Whether the command's environment asks it for color; [`Meta::env`] wins.
+    #[serde(default)]
+    pub color_env: ColorEnv,
 }
 
 /// `exit.json`: how the job ended. Its presence means the job is over.

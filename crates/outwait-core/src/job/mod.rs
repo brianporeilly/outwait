@@ -27,8 +27,8 @@ use std::time::Duration;
 pub use ids::{MAX_NAME_LEN, validate_name};
 pub use kill::{KillOptions, KillReport, Signal, kill};
 pub use records::{
-    ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION, KillRequest,
-    Lingering, Meta,
+    ColorEnv, ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION,
+    KillRequest, Lingering, Meta,
 };
 pub use store::{GcOptions, GcReport, Removed, Usage, gc, list};
 
@@ -230,6 +230,9 @@ pub struct JobSpec {
     pub reap: Option<Duration>,
     /// How the command's streams are connected.
     pub io: IoMode,
+    /// Whether the command's environment asks it for color (`--color-env`); [`JobSpec::env`]
+    /// wins.
+    pub color_env: ColorEnv,
 }
 
 impl JobSpec {
@@ -246,6 +249,7 @@ impl JobSpec {
             log: WriterOptions::default(),
             reap: None,
             io: IoMode::default(),
+            color_env: ColorEnv::default(),
         }
     }
 }
@@ -501,6 +505,7 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
         reap_after_ms: spec
             .reap
             .map(|after| u64::try_from(after.as_millis()).unwrap_or(u64::MAX)),
+        color_env: spec.color_env,
     };
     fsutil::write_json_atomic(&path.join(files::META), &meta)?;
     Ok(JobDir { path })
