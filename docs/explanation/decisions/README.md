@@ -23,3 +23,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0015](0015-releases-are-drafted-by-our-own-workflow.md) | Releases are drafted by our own workflow and published by hand | Accepted |
 | [0016](0016-mcp-server-in-the-cli.md) | The MCP server is part of the CLI, without an SDK | Accepted |
 | [0017](0017-suggest-flags-patterns-not-durations.md) | `ow suggest` flags patterns, not durations | Accepted |
+| [0018](0018-peak-memory-is-sampled.md) | A job's peak memory is sampled | Accepted |

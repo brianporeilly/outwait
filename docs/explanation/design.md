@@ -278,7 +278,7 @@ compatible; removing or changing a field bumps `v`.
   "cursor": 49123,
   "tail": ["...last N normalized lines..."],
   "omitted_lines": 1180,
-  "rusage": {"max_rss_kb": 812345, "user_s": 840.1, "sys_s": 61.0}
+  "usage": {"peak_rss_bytes": 831512576, "user_s": 840.1, "system_s": 61.0}
 }
 ```
 

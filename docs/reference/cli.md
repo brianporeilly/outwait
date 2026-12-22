@@ -541,6 +541,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
   "killed": false,
   "error": null,
   "lingering": {"pids": [41301], "output_open": false},
+  "usage": {"peak_rss_bytes": 831512576, "user_s": 240.1, "system_s": 21.0},
   "elapsed_s": 41.3,
   "idle_s": 0.8,
   "bytes": {"out": 48211, "err": 912},
@@ -568,6 +569,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `error` | `{"code","message"}` when the job failed in outwait, for example `spawn_failed`. |
 | `lingering` | Processes or open output the command left behind when it exited, else `null`. |
 | `lost` | Lost jobs only: `{"command","pids"}`. `command` is `running` (its output is no longer recorded), `gone` or `unknown` (`pids` may not be the job's); see [lost jobs](job-directory.md#lost-jobs). |
+| `usage` | Once the command has exited: the most resident memory the job's processes had at one time, and the CPU time of the command and the processes it waited for. The memory is sampled, so it is an estimate ([exit.json](job-directory.md#exitjson)). `null` while running, for lost jobs and for jobs from before v0.3.0. |
 | `elapsed_s` | Run time: until the exit once exited, until now before. |
 | `idle_s` | Seconds since the last output, while running or draining; else `null`. |
 | `bytes`, `lines` | Output recorded per stream. A last line without a newline counts. |

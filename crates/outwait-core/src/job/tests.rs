@@ -236,6 +236,7 @@ fn records_a_command_that_cannot_start() {
     let missing = state.path().join("no-such-program");
     let (_state, dir, exit, handshake) = run_inline(&JobSpec::new([missing], "."));
 
+    assert_eq!(exit.usage, None);
     let error = exit.error.clone().unwrap();
     assert_eq!(error.code, "spawn_failed");
     assert_eq!(exit.exit_code, None);

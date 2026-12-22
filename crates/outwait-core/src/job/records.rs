@@ -131,6 +131,23 @@ pub struct ExitRecord {
     /// Whether `outwait kill` stopped the command.
     #[serde(default)]
     pub killed: bool,
+    /// What the command and its processes used, if it ran.
+    #[serde(default)]
+    pub usage: Option<Resources>,
+}
+
+/// What a job used up to its command's exit
+/// ([ADR 0018](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0018-peak-memory-is-sampled.md)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Resources {
+    /// The most resident memory its processes had at one time, added up, in bytes. Sampled, so a
+    /// short peak can be missed, but never less than that of the largest process.
+    pub peak_rss_bytes: u64,
+    /// CPU time in user mode, of the command and the processes it waited for.
+    pub user_ms: u64,
+    /// CPU time in the kernel, of the same.
+    pub system_ms: u64,
 }
 
 /// Processes and output still open when the command exited
@@ -157,6 +174,7 @@ impl ExitRecord {
             error: None,
             lingering: None,
             killed: false,
+            usage: None,
         }
     }
 
@@ -171,6 +189,7 @@ impl ExitRecord {
             error: Some(error),
             lingering: None,
             killed: false,
+            usage: None,
         }
     }
 }
@@ -257,6 +276,9 @@ pub enum Event {
         /// See [`ExitRecord::killed`].
         #[serde(default)]
         killed: bool,
+        /// See [`ExitRecord::usage`].
+        #[serde(default)]
+        usage: Option<Resources>,
     },
     /// With `--reap`, the supervisor signalled the processes the command left behind.
     Reaped {

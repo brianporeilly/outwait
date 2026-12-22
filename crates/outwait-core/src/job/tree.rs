@@ -13,6 +13,8 @@ struct Proc {
     pid: u32,
     ppid: u32,
     pgid: u32,
+    /// Resident memory in bytes.
+    rss: u64,
 }
 
 /// The live processes of the job whose command is (or was) `command`, sorted. `supervisor`
@@ -27,6 +29,18 @@ pub(crate) fn members(command: u32, supervisor: Option<u32>) -> io::Result<Vec<u
         supervisor,
         std::process::id(),
     ))
+}
+
+/// The resident memory of the job's processes added up, in bytes; arguments as for [`members`].
+pub(crate) fn resident(command: u32, supervisor: Option<u32>) -> io::Result<u64> {
+    let supervisor = supervisor.filter(|_| cfg!(target_os = "linux"));
+    let procs = snapshot()?;
+    let members = select(&procs, command, supervisor, std::process::id());
+    Ok(procs
+        .iter()
+        .filter(|p| members.binary_search(&p.pid).is_ok())
+        .map(|p| p.rss)
+        .sum())
 }
 
 fn select(procs: &[Proc], command: u32, supervisor: Option<u32>, me: u32) -> Vec<u32> {
@@ -181,17 +195,20 @@ fn parse_stat(stat: &str) -> Option<Proc> {
     let state = fields.next()?;
     let parent = fields.next()?.parse().ok()?;
     let group = fields.next()?.parse().ok()?;
+    // Field 24, in pages.
+    let pages: u64 = fields.nth(18).and_then(|rss| rss.parse().ok()).unwrap_or(0);
     (state != "Z" && state != "X").then_some(Proc {
         pid,
         ppid: parent,
         pgid: group,
+        rss: pages * rustix::param::page_size() as u64,
     })
 }
 
 #[cfg(not(target_os = "linux"))]
 fn snapshot() -> io::Result<Vec<Proc>> {
     let output = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,pgid=,stat="])
+        .args(["-A", "-o", "pid=,ppid=,pgid=,rss=,stat="])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()?;
@@ -204,7 +221,7 @@ fn snapshot() -> io::Result<Vec<Proc>> {
         .collect())
 }
 
-/// Parses a `ps -o pid=,ppid=,pgid=,stat=` line, skipping zombies.
+/// Parses a `ps -o pid=,ppid=,pgid=,rss=,stat=` line, skipping zombies.
 #[cfg_attr(
     all(target_os = "linux", not(test)),
     expect(dead_code, reason = "not Linux")
@@ -214,11 +231,14 @@ fn parse_ps_line(line: &str) -> Option<Proc> {
     let pid = fields.next()?.parse().ok()?;
     let parent = fields.next()?.parse().ok()?;
     let group = fields.next()?.parse().ok()?;
+    // In KiB.
+    let rss: u64 = fields.next()?.parse().ok()?;
     let state = fields.next()?;
     (!state.starts_with('Z')).then_some(Proc {
         pid,
         ppid: parent,
         pgid: group,
+        rss: rss * 1024,
     })
 }
 
@@ -231,6 +251,7 @@ mod tests {
             pid,
             ppid: parent,
             pgid: group,
+            rss: 0,
         }
     }
 
@@ -272,9 +293,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_start_time() {
+    fn parses_the_start_time_and_the_memory() {
         let stat = "7 (a b) c) S 1 7 7 0 -1 4194560 8 9 10 11 12 13 14 15 20 0 1 0 987654 23 24";
         assert_eq!(parse_start(stat), Some(987_654));
+        let page = rustix::param::page_size() as u64;
+        assert_eq!(parse_stat(stat).unwrap().rss, 24 * page);
         assert_eq!(parse_start("7 (x) S 1"), None);
     }
 
@@ -291,8 +314,12 @@ mod tests {
 
     #[test]
     fn parses_ps_lines() {
-        assert_eq!(parse_ps_line("  123    45    67 Ss"), Some(p(123, 45, 67)));
-        assert_eq!(parse_ps_line("123 45 67 Z+"), None);
+        let expected = Proc {
+            rss: 8192,
+            ..p(123, 45, 67)
+        };
+        assert_eq!(parse_ps_line("  123    45    67   8 Ss"), Some(expected));
+        assert_eq!(parse_ps_line("123 45 67 0 Z+"), None);
         assert_eq!(parse_ps_line(""), None);
     }
 
