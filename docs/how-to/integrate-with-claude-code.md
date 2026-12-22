@@ -65,6 +65,27 @@ Leave `ow run` and `ow kill` to ask. A rule like `Bash(ow run:*)` would allow **
 since the command to run comes after `--`, and a rule that matches on the command string can't see
 it as a separate command.
 
+## 6. Refuse patterns that lose time or exit codes (optional)
+
+Instructions get forgotten in a long session. A hook can refuse hand-written wait loops, and builds or tests
+piped into `tail` or `grep`, and tell Claude what to run instead. In `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "ow suggest --hook" }] }
+    ]
+  }
+}
+```
+
+[`ow suggest`](../reference/cli.md#ow-suggest) lists what it refuses. Try it on a command first:
+
+```sh
+ow suggest 'cargo test 2>&1 | tail -20'
+```
+
 ## Check it works
 
 Ask Claude to "run the test suite with outwait and tell me how it went". It should call

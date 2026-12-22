@@ -21,6 +21,7 @@ ow watch  ID [--grep REGEX] [--stream out|err|both] [--since CURSOR] [--timeout 
 ow kill   ID | --tag TAG [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
 ow ls     [--here] [--name NAME] [--tag TAG] [--state STATE,…] [--limit N | --all] [--json]
 ow gc     [--older-than DURATION] [--keep N] [--dry-run] [--json]
+ow suggest LINE [--json] | --hook
 ow mcp
 ```
 
@@ -67,7 +68,8 @@ or `run` with `--wait` or a condition:
 | --- | --- |
 | 0 | Success. For a wait: the command exited with 0, or a line matched `--until`. |
 | N | A wait: the command's own exit code N. |
-| 1 | A wait: a line matched `--fail-on`. `kill`: processes were still running after `SIGKILL`. |
+| 1 | A wait: a line matched `--fail-on`. `kill`: processes were still running after `SIGKILL`. `suggest`: there is a suggestion. |
+| 2 | `suggest --hook`: refuse the call. |
 | 124 | A wait: `--timeout` passed, or `--stall` found no output. The job keeps running. |
 | 125 | outwait failed: usage error, unknown job, I/O error, or the job is `lost`. |
 | 127 | The command could not start. |
@@ -463,6 +465,36 @@ Human output: `removed ID (SIZE)` for each job, oldest first, then
 
 A job it couldn't read or remove is kept, named in `warnings`, and makes `gc` exit with 125
 after it has done the rest.
+
+## `ow suggest`
+
+Reads a shell line, without running it, and says whether it should use `ow` instead, why, and how. It
+flags patterns that lose time or an exit code, not commands that might be slow
+([ADR 0017](../explanation/decisions/0017-suggest-flags-patterns-not-durations.md)):
+
+| `code` | Flagged | For example |
+| --- | --- | --- |
+| `wait_loop` | a loop with `sleep` that checks a local process, file or job | `until ! pgrep -f "make test"; do sleep 5; done` |
+| `sleep_then_check` | `sleep` for 5 seconds or more, and then such a check | `sleep 60; tail build.log` |
+| `filtered_command` | a known build or test command piped into `tail`, `head`, `grep`, `rg`, `sed`, `awk`, `tee` or `less`, which hides its exit code | `cargo test 2>&1 \| tail -20` |
+| `filtered_wait` | `ow wait`, or an `ow run` that waits, piped into one of these | `ow wait build \| tail` |
+
+It looks into `sh -c '...'`, `$(...)` and the command of `ow run`. Not flagged: loops that check something
+remote, such as `curl`; a pipe in a line that uses `pipefail` or `PIPESTATUS`; and lines it can't read.
+
+Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
+
+```json
+{"v":1,"suggestions":[{"code":"filtered_wait","why":"The pipe into `tail` hides the exit code of `ow`: ...",
+  "use":"the same command without the pipe: ..."}]}
+```
+
+Exits with 0 if there is nothing to suggest, and 1 if there is. `why` and `use` are for people and models to
+read, and may change; `code` is stable.
+
+**`--hook`** acts as an agent's pre-tool-use hook. It reads the hook's JSON from stdin and checks
+`tool_input.command`. If there is a suggestion, it prints it on stderr and exits with 2, which refuses the
+call in agents that follow this convention. Any other problem exits with 125, which doesn't.
 
 ## `ow mcp`
 

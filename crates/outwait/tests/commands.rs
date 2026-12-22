@@ -1508,3 +1508,62 @@ fn run_returns_all_output_or_detaches() {
     let id = slow["id"].as_str().unwrap();
     assert_eq!(state.json(&["status", id]).0["state"], "running");
 }
+
+// ---- suggest ----
+
+#[test]
+fn suggest_reports_and_exits_with_1() {
+    let state = State::new();
+    let (reply, code) = state.json(&["suggest", "cargo test 2>&1 | tail -20"]);
+    assert_eq!(code, 1);
+    let suggestion = &reply["suggestions"][0];
+    assert_eq!(suggestion["code"], "filtered_command");
+    assert!(suggestion["why"].as_str().unwrap().contains("exit code"));
+    assert!(
+        suggestion["use"]
+            .as_str()
+            .unwrap()
+            .contains("-- cargo test`")
+    );
+    let (reply, code) = state.json(&["suggest", "--", "ls -l"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["suggestions"], serde_json::json!([]));
+
+    let output = state
+        .ow()
+        .args(["suggest", "sleep 60; tail log"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("\nInstead: "));
+    state.ow().arg("suggest").assert().code(125);
+}
+
+#[test]
+fn suggest_as_a_hook() {
+    let state = State::new();
+    let hook = |input: &str| {
+        state
+            .ow()
+            .args(["suggest", "--hook"])
+            .write_stdin(input)
+            .output()
+            .unwrap()
+    };
+    let refused = hook(
+        r#"{"tool_name":"Bash","tool_input":{"command":"until ! pgrep -f x; do sleep 5; done"}}"#,
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(stderr(&refused).contains("ow wait"));
+    assert_eq!(stdout(&refused), "");
+    for fine in [
+        r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+        r#"{"tool_name":"Read","tool_input":{"file_path":"x"}}"#,
+    ] {
+        let output = hook(fine);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(stderr(&output), "");
+    }
+    // Only 2 refuses a call, so a hook that breaks doesn't stop the agent.
+    assert_eq!(hook("nonsense").status.code(), Some(125));
+}

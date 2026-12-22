@@ -7,6 +7,8 @@ mod cmd;
 mod display;
 mod mcp;
 mod report;
+mod shell;
+mod suggest;
 mod units;
 
 use std::io::{self, Write};
@@ -26,6 +28,7 @@ use cmd::ls::LsArgs;
 use cmd::read::ReadArgs;
 use cmd::run::RunArgs;
 use cmd::status::StatusArgs;
+use cmd::suggest::SuggestArgs;
 use cmd::wait::WaitArgs;
 use cmd::watch::WatchArgs;
 
@@ -41,6 +44,10 @@ pub(crate) mod exit {
     pub(crate) const REMAINING: u8 = 1;
     /// `wait`: a line matched `--fail-on`.
     pub(crate) const FAIL_MATCH: u8 = 1;
+    /// `suggest`: there is something to suggest.
+    pub(crate) const SUGGESTED: u8 = 1;
+    /// `suggest --hook`: refuse the tool call.
+    pub(crate) const HOOK_REFUSES: u8 = 2;
     /// `wait`: the timeout passed, or `--stall` found the job quiet.
     pub(crate) const TIMEOUT: u8 = 124;
     /// outwait itself failed, including usage errors and lost jobs.
@@ -72,6 +79,7 @@ enum Command {
     Kill(KillArgs),
     Ls(LsArgs),
     Gc(GcArgs),
+    Suggest(SuggestArgs),
     /// Serve these commands to an agent as MCP tools, on stdin and stdout.
     Mcp,
     /// Supervise a job directory. Internal: `outwait run` starts this; don't run it yourself.
@@ -229,6 +237,7 @@ pub fn main() -> ExitCode {
         Some(Command::Kill(args)) => (args.json, cmd::kill::kill(&args)),
         Some(Command::Ls(args)) => (args.json, cmd::ls::ls(&args)),
         Some(Command::Gc(args)) => (args.json, cmd::gc::gc(&args)),
+        Some(Command::Suggest(args)) => (args.json, cmd::suggest::run(args)),
         Some(Command::Mcp) => (false, Ok(mcp::serve())),
     };
     match result {

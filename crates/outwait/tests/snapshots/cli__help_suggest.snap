@@ -1,0 +1,23 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Say whether a shell line should use `ow` instead, why, and how.
+
+Flags loops that wait for a local process or file, sleeping before a look at one, and builds, tests and `ow wait` piped into a filter, which hides their exit code. Nothing is run. Exits with 0 if there is nothing to suggest, and 1 if there is.
+
+Usage: outwait suggest [OPTIONS] [LINE]
+
+Arguments:
+  [LINE]
+          The shell line, as one argument
+
+Options:
+      --hook
+          Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and refuse with the reason on stderr and exit code 2
+
+      --json
+          Print one JSON object
+
+  -h, --help
+          Print help (see a summary with '-h')

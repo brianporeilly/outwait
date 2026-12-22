@@ -69,7 +69,7 @@ fn no_arguments_prints_help() {
 #[test]
 fn subcommand_help() {
     for command in [
-        "run", "wait", "status", "read", "watch", "kill", "ls", "gc", "mcp",
+        "run", "wait", "status", "read", "watch", "kill", "ls", "gc", "suggest", "mcp",
     ] {
         let (code, stdout, stderr) = run("outwait", &[command, "--help"]);
         assert_eq!((code, stderr.as_str()), (0, ""), "{command}");
