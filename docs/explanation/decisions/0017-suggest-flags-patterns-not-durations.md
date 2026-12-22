@@ -22,6 +22,9 @@ habits of agents can be recognized:
   [CLI reference](../../reference/cli.md#ow-suggest) lists the rules.
 - **When in doubt, say nothing.** A wrong refusal costs the agent's trust and a turn. So builds and tests come
   from a fixed list, only checks of local things count, and a line that can't be read is fine.
+- **Known harmless, not merely not known harmful.** What a suggestion replaces must be known to do nothing else:
+  a pipe that only shows output, a loop that only looks and sleeps. Anything unknown in it, or a file that it
+  writes, means no suggestion.
 - **Each suggestion says why, and what to run instead**, because a refusal alone doesn't help an agent.
 - **`--hook`** speaks the common hook convention directly: JSON on stdin, exit code 2 and a reason on stderr to
   refuse. Its own failures never refuse a call.

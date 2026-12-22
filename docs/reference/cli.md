@@ -487,8 +487,9 @@ Not flagged, because `ow` can't help or isn't needed:
 - loops that do more than look and wait, such as retrying a command or stopping a process, and waits for a
   process that the line stopped;
 - waits for locks, sockets and devices;
-- a pipe that does more than show output: one that writes a file (`tee build.log`, `> out.txt`), has another
-  program in it (`jq`), or ends in `grep -q`;
+- a pipe that does more than show output: one that writes a file (`tee build.log`, `> out.txt`, `sed` with
+  `w`), has another program in it (`jq`), or is only after the exit code of `grep -q`;
+- what runs in the background with `&`;
 - a build that reads its input from a file or pipe, or writes to a file, which `ow run` wouldn't do;
 - `--help`, `--version` and the like;
 - lines it can't read.

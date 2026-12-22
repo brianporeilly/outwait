@@ -12,6 +12,8 @@ pub(crate) struct Word {
     pub(crate) text: String,
     /// The scripts in its command substitutions.
     pub(crate) nested: Vec<Vec<Item>>,
+    /// Its variables and substitutions, as written: what starts with `$` or a backquote.
+    pub(crate) expansions: Vec<String>,
 }
 
 /// One command of a pipeline.
@@ -19,16 +21,19 @@ pub(crate) struct Word {
 pub(crate) struct Command {
     /// Without redirections.
     pub(crate) words: Vec<Word>,
-    /// Whether it reads its input from somewhere or writes to a file. Joining outputs (`2>&1`) and
+    /// Whether it reads its input from somewhere or writes to a file, or starts a group, loop or
+    /// `if` in a pipe, which does more than this command. Joining outputs (`2>&1`) and
     /// `/dev/null` don't count.
     pub(crate) redirected: bool,
+    /// Whether its output goes to `/dev/null`.
+    pub(crate) discards: bool,
 }
 
 /// A script as a flat list, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
-    /// Commands joined by `|`. One that belongs to a compound command, as in `done | tail`, is
-    /// empty.
+    /// Commands joined by `|`. One that belongs to a compound command, as in `done | tail`
+    /// or `done > file`, has no words.
     Pipeline(Vec<Command>),
     /// `while`, `until` or `for`; what follows is its condition, then its body.
     LoopStart,
@@ -44,6 +49,12 @@ pub(crate) enum Item {
     Fi,
     /// `&&` or `||` between the pipelines before and after it.
     AndOr,
+    /// `&` after what comes before it.
+    Background,
+    /// `(`: a subshell starts.
+    SubshellStart,
+    /// `)`. One that belongs to a `case` pattern has no start.
+    SubshellEnd,
 }
 
 /// How deep substitutions may nest.
@@ -65,6 +76,7 @@ fn parse_nested(script: &str, depth: usize) -> Option<Vec<Item>> {
         pipeline: Vec::new(),
         command: Command::default(),
         heredocs: Vec::new(),
+        fd: None,
     };
     parser.run()?;
     Some(parser.items)
@@ -79,6 +91,8 @@ struct Parser<'a> {
     /// Delimiters of here-documents that start on the next line, and whether their lines may be
     /// indented with tabs.
     heredocs: Vec<(String, bool)>,
+    /// The number just before a redirection, as in `2>file`.
+    fd: Option<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -122,13 +136,24 @@ impl<'a> Parser<'a> {
                 self.items.push(Item::AndOr);
             } else if self.eat("|&") || self.eat("|") {
                 self.end_command();
-            } else if self.eat(";") || self.eat("&") || self.eat("(") || self.eat(")") {
+            } else if self.eat(";") {
                 self.end_pipeline();
+            } else if self.eat("&") {
+                self.end_pipeline();
+                self.items.push(Item::Background);
+            } else if self.eat("(") {
+                self.end_pipeline();
+                self.items.push(Item::SubshellStart);
+            } else if self.eat(")") {
+                self.end_pipeline();
+                self.items.push(Item::SubshellEnd);
             } else {
                 let word = self.word()?;
                 // `2>file`: the number belongs to the redirection.
                 let is_fd = !word.raw.is_empty() && word.raw.bytes().all(|b| b.is_ascii_digit());
-                if !(is_fd && self.rest.starts_with(['<', '>'])) {
+                if is_fd && self.rest.starts_with(['<', '>']) {
+                    self.fd = Some(word.raw);
+                } else {
                     self.push(word);
                 }
             }
@@ -147,6 +172,11 @@ impl<'a> Parser<'a> {
     /// Adds a word, unless it is a keyword where a command may start.
     fn push(&mut self, word: Word) {
         if self.command.words.is_empty() {
+            if !self.pipeline.is_empty()
+                && matches!(&*word.raw, "{" | "if" | "while" | "until" | "for")
+            {
+                self.command.redirected = true;
+            }
             match word.raw.as_str() {
                 "while" | "until" | "for" => {
                     self.items.push(Item::LoopStart);
@@ -174,12 +204,16 @@ impl<'a> Parser<'a> {
     fn end_pipeline(&mut self) {
         self.end_command();
         let pipeline = std::mem::take(&mut self.pipeline);
-        if pipeline.iter().any(|command| !command.words.is_empty()) {
+        if pipeline
+            .iter()
+            .any(|command| !command.words.is_empty() || command.redirected)
+        {
             self.items.push(Item::Pipeline(pipeline));
         }
     }
 
     fn redirection(&mut self) -> Option<()> {
+        let fd = self.fd.take();
         if self.eat("<<<") {
             self.command.redirected = true;
             self.skip_blanks();
@@ -204,7 +238,10 @@ impl<'a> Parser<'a> {
                 let target = self.word()?.text;
                 let is_fd = operator.ends_with('&')
                     && target.bytes().all(|b| b.is_ascii_digit() || b == b'-');
-                self.command.redirected |= !is_fd && target != "/dev/null";
+                let is_null = target == "/dev/null";
+                self.command.redirected |= !is_fd && !is_null;
+                let is_stdout = !operator.starts_with('<') && fd.is_none_or(|fd| fd == "1");
+                self.command.discards |= is_null && is_stdout;
                 return Some(());
             }
         }
@@ -304,7 +341,9 @@ impl<'a> Parser<'a> {
         } else {
             self.next();
         }
-        word.text.push_str(&start[..start.len() - self.rest.len()]);
+        let written = &start[..start.len() - self.rest.len()];
+        word.text.push_str(written);
+        word.expansions.push(written.to_owned());
         Some(())
     }
 
@@ -351,6 +390,9 @@ mod tests {
                 Item::Then => "then".to_owned(),
                 Item::Fi => "fi".to_owned(),
                 Item::AndOr => "&&".to_owned(),
+                Item::Background => "&".to_owned(),
+                Item::SubshellStart => "(".to_owned(),
+                Item::SubshellEnd => ")".to_owned(),
                 Item::Pipeline(commands) => {
                     let commands: Vec<String> = commands
                         .iter()
@@ -375,10 +417,10 @@ mod tests {
         for (script, expected) in [
             ("cd a && b -c 2>&1 | tail -5", "cd,a ; && ; b,-c|tail,-5"),
             ("a 2>/dev/null >>x &>y <z | b", "a|b"),
-            ("a |& b; c & d", "a|b ; c ; d"),
+            ("a |& b; c & d", "a|b ; c ; & ; d"),
             ("a 'x | y' \"z; $V\" e\\ f", "a,x | y,z; $V,e f"),
             ("a \\\n  b # c | d\ne", "a,b ; e"),
-            ("(a; b) | c", "a ; b ; |c"),
+            ("(a; b) | c", "( ; a ; b ; ) ; |c"),
             ("a <<'E' | b\nx | y\nE\nc", "a|b ; c"),
             ("a <<-E\n\tx\n\tE\nc", "a ; c"),
             ("a <<< 'x' | b", "a|b"),
@@ -423,6 +465,19 @@ mod tests {
                 panic!("{items:?}")
             };
             assert_eq!(commands[0].redirected, expected, "{script}");
+        }
+        for (script, expected) in [
+            ("a >/dev/null", true),
+            ("a 1>/dev/null", true),
+            ("a &>/dev/null", true),
+            ("a 2>/dev/null", false),
+            ("a </dev/null", false),
+        ] {
+            let items = parse(script).unwrap();
+            let Item::Pipeline(commands) = &items[0] else {
+                panic!("{items:?}")
+            };
+            assert_eq!(commands[0].discards, expected, "{script}");
         }
     }
 
