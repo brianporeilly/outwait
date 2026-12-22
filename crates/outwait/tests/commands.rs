@@ -1552,12 +1552,15 @@ fn suggest_as_a_hook() {
             .unwrap()
     };
     let refused = hook(
-        r#"{"tool_name":"Bash","tool_input":{"command":"until ! pgrep -f x; do sleep 5; done"}}"#,
+        r#"{"tool_name":"Bash","tool_input":{"command":"cargo test | tail; sleep 9; tail x.log"}}"#,
     );
     assert_eq!(refused.status.code(), Some(2));
-    assert!(stderr(&refused).contains("ow wait"));
+    assert!(stderr(&refused).contains("ow run --name test"));
+    assert!(!stderr(&refused).contains("sleeps"));
     assert_eq!(stdout(&refused), "");
     for fine in [
+        // What it waits for may already run without `ow`.
+        r#"{"tool_name":"Bash","tool_input":{"command":"until ! pgrep -f x; do sleep 5; done"}}"#,
         r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
         r#"{"tool_name":"Read","tool_input":{"file_path":"x"}}"#,
     ] {

@@ -24,7 +24,8 @@ pub(crate) struct SuggestArgs {
     )]
     line: Option<String>,
     /// Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and
-    /// refuse with the reason on stderr and exit code 2.
+    /// refuse with the reason on stderr and exit code 2. Lets a wait for something outside `ow` pass,
+    /// because by then there may be no other way to wait for it.
     #[arg(long, conflicts_with_all = ["line", "json"])]
     hook: bool,
     /// Print one JSON object.
@@ -82,7 +83,8 @@ fn hook() -> Result<u8, Failure> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let input: HookInput = serde_json::from_str(&input)?;
-    let suggestions = suggest(&input.tool_input.command.unwrap_or_default());
+    let mut suggestions = suggest(&input.tool_input.command.unwrap_or_default());
+    suggestions.retain(|suggestion| suggestion.refuse);
     if suggestions.is_empty() {
         return Ok(exit::SUCCESS);
     }
