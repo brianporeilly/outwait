@@ -406,7 +406,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "outwait"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "outwait-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "outwait-testbin",
  "proptest",
@@ -439,11 +439,11 @@ dependencies = [
 
 [[package]]
 name = "outwait-mcp"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "outwait-testbin"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "rustix",
