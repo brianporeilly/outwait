@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - `ow suggest LINE` says whether a shell line should use `ow` instead, why and how: for wait loops, sleeping
   before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it refuses such lines as
   an agent's pre-tool-use hook.
+- `ow mcp --wait-timeout DURATION` sets how long a wait lasts when the call doesn't say.
 
 ## [0.2.0] - 2026-12-22
 

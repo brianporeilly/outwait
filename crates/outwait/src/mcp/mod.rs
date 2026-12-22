@@ -18,7 +18,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use clap::Args;
 use serde_json::{Map, Value, json};
+
+use crate::units::parse_duration;
 
 /// Protocol versions with per-request metadata, newest first.
 const MODERN: [&str; 1] = ["2026-07-28"];
@@ -29,19 +32,46 @@ const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER: &str = "io.modelcontextprotocol/serverInfo";
 
-/// How long a client may keep the version and the tool list, which only change with the binary.
+/// How long a client may keep the version and the tool list, which only change with the binary and
+/// its options.
 const TTL_MS: u64 = 3_600_000;
 
 /// How long calls still running when the client closes stdin get to finish.
 const SHUTDOWN: Duration = Duration::from_secs(2);
 
-/// What the client may tell the model about this server.
-const INSTRUCTIONS: &str = "\
+/// How long a wait lasts by default: under the 60 seconds after which common clients give up on a
+/// tool call.
+const DEFAULT_WAIT: Duration = Duration::from_secs(50);
+
+/// Serve these commands to an agent as MCP tools, on stdin and stdout.
+#[derive(Debug, Args)]
+pub(crate) struct McpArgs {
+    /// How long a wait lasts when the call doesn't set `timeout_s` [default: 50s]. Keep it below the
+    /// client's limit for a tool call.
+    #[arg(long, value_name = "DURATION", value_parser = parse_wait)]
+    wait_timeout: Option<Duration>,
+}
+
+fn parse_wait(text: &str) -> Result<Duration, String> {
+    let wait = parse_duration(text)?;
+    if wait > tools::MAX_DURATION {
+        return Err("must be at most a year".to_owned());
+    }
+    Ok(wait)
+}
+
+/// What the client may tell the model about this server; `wait` is the default wait.
+fn instructions(wait: Duration) -> String {
+    format!(
+        "\
 Runs long commands (builds, test suites, servers, installs) in the background and keeps their \
 output. Use `run` instead of a shell for anything that can take more than a minute. Jobs keep \
-running when a call times out or this server stops. `wait` returns after 50 seconds unless told \
+running when a call times out or this server stops. `wait` returns after {} seconds unless told \
 otherwise: if `fired` is `timeout`, the job is still running, so call `wait` again. Read output in \
-small pieces, and search it with `grep` instead of reading all of it.";
+small pieces, and search it with `grep` instead of reading all of it.",
+        wait.as_secs_f64()
+    )
+}
 
 /// A JSON-RPC error.
 #[derive(Debug)]
@@ -79,14 +109,17 @@ enum Era {
 type Calls = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
 struct Server<W> {
+    /// How long a wait lasts by default.
+    wait: Duration,
     output: Arc<Mutex<W>>,
     calls: Calls,
     threads: Vec<JoinHandle<()>>,
 }
 
 /// Serves until the client closes stdin; returns the exit code.
-pub(crate) fn serve() -> u8 {
-    match serve_on(io::stdin().lock(), io::stdout()) {
+pub(crate) fn serve(args: &McpArgs) -> u8 {
+    let wait = args.wait_timeout.unwrap_or(DEFAULT_WAIT);
+    match serve_on(io::stdin().lock(), io::stdout(), wait) {
         Ok(()) => crate::exit::SUCCESS,
         Err(error) => {
             let _ = writeln!(io::stderr(), "outwait mcp: cannot read stdin: {error}");
@@ -95,8 +128,13 @@ pub(crate) fn serve() -> u8 {
     }
 }
 
-fn serve_on(mut input: impl BufRead, output: impl Write + Send + 'static) -> io::Result<()> {
+fn serve_on(
+    mut input: impl BufRead,
+    output: impl Write + Send + 'static,
+    wait: Duration,
+) -> io::Result<()> {
     let mut server = Server {
+        wait,
         output: Arc::new(Mutex::new(output)),
         calls: Calls::default(),
         threads: Vec::new(),
@@ -163,7 +201,11 @@ impl<W: Write + Send + 'static> Server<W> {
         match era(&params) {
             Err(error) => reply(&self.output, Some(id), Err(error)),
             Ok(era) if method == "tools/call" => self.call(id, params, era),
-            Ok(era) => reply(&self.output, Some(id), answer(&method, &params, era)),
+            Ok(era) => reply(
+                &self.output,
+                Some(id),
+                answer(&method, &params, era, self.wait),
+            ),
         }
     }
 
@@ -197,9 +239,11 @@ impl<W: Write + Send + 'static> Server<W> {
             calls.insert(key.clone(), Arc::clone(&cancel));
         }
         let (output, calls) = (Arc::clone(&self.output), Arc::clone(&self.calls));
+        let wait = self.wait;
         self.threads.retain(|thread| !thread.is_finished());
         self.threads.push(thread::spawn(move || {
-            let result = panic::catch_unwind(AssertUnwindSafe(|| tool.call(arguments, &cancel)));
+            let result =
+                panic::catch_unwind(AssertUnwindSafe(|| tool.call(arguments, wait, &cancel)));
             lock(&calls).remove(&key);
             // A cancelled request gets no response.
             if cancel.load(Ordering::Relaxed) {
@@ -266,15 +310,20 @@ fn era(params: &Map<String, Value>) -> Result<Era, RpcError> {
     Ok(Era::Modern)
 }
 
-/// Answers every method except `tools/call`.
-fn answer(method: &str, params: &Map<String, Value>, era: Era) -> Result<Value, RpcError> {
+/// Answers every method except `tools/call`. `wait` is the default wait.
+fn answer(
+    method: &str,
+    params: &Map<String, Value>,
+    era: Era,
+    wait: Duration,
+) -> Result<Value, RpcError> {
     let capabilities = json!({ "tools": {} });
     match (method, era) {
         ("server/discover", Era::Modern) => Ok(finish(
             json!({
                 "supportedVersions": MODERN,
                 "capabilities": capabilities,
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(wait),
             }),
             era,
             Some(TTL_MS),
@@ -289,12 +338,12 @@ fn answer(method: &str, params: &Map<String, Value>, era: Era) -> Result<Value, 
                 "protocolVersion": version,
                 "capabilities": capabilities,
                 "serverInfo": server_info(),
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(wait),
             }))
         }
         ("ping", Era::Legacy) => Ok(json!({})),
         ("tools/list", _) => Ok(finish(
-            json!({ "tools": tools::definitions() }),
+            json!({ "tools": tools::definitions(wait) }),
             era,
             Some(TTL_MS),
         )),
@@ -370,7 +419,7 @@ mod tests {
             }
         }
         let output = Shared::default();
-        serve_on(messages.join("\n").as_bytes(), output.clone()).unwrap();
+        serve_on(messages.join("\n").as_bytes(), output.clone(), DEFAULT_WAIT).unwrap();
         let bytes = lock(&output.0).clone();
         String::from_utf8(bytes)
             .unwrap()

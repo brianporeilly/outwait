@@ -50,8 +50,15 @@ per agent. Both see the same jobs, so you can follow them with `ow ls` and `ow w
 
 ## 3. Match the client's time limit
 
-A `wait` returns after 50 seconds. If your client allows longer calls, tell the agent to pass a larger
-`timeout_s`, which saves calls; if it allows less, a smaller one.
+A `wait` returns after 50 seconds, because common clients give up on a call after 60. If yours allows longer
+calls, a longer wait saves calls; if it allows less, a shorter one is needed. Set it in the command that
+starts the server, a little below the client's limit:
+
+```sh
+ow mcp --wait-timeout 9m
+```
+
+A call's own `timeout_s` wins over this.
 
 ## 4. Allow the read-only tools (optional)
 

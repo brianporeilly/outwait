@@ -22,7 +22,7 @@ ow kill   ID | --tag TAG [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json
 ow ls     [--here] [--name NAME] [--tag TAG] [--state STATE,…] [--limit N | --all] [--json]
 ow gc     [--older-than DURATION] [--keep N] [--dry-run] [--json]
 ow suggest LINE [--json] | --hook
-ow mcp
+ow mcp [--wait-timeout DURATION]
 ```
 
 Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
@@ -514,6 +514,9 @@ call in agents that follow this convention. Any other problem exits with 125, wh
 
 Serves the commands to an agent as MCP tools, on stdin and stdout, until stdin closes. An MCP client
 starts it; see the [MCP server reference](mcp.md).
+
+`--wait-timeout` is how long a wait lasts when the call doesn't set `timeout_s`: 50 seconds unless set, and at
+most a year. Keep it below the client's limit for a tool call.
 
 ## Job report
 

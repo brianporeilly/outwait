@@ -23,9 +23,14 @@ struct Client {
 
 impl Client {
     fn new() -> Self {
+        Self::with_options(&[])
+    }
+
+    fn with_options(options: &[&str]) -> Self {
         let state = tempfile::tempdir().expect("creates a temp dir");
         let mut server = Command::new(env!("CARGO_BIN_EXE_ow"))
             .arg("mcp")
+            .args(options)
             .env("OUTWAIT_DIR", state.path())
             .env("OUTWAIT_TAGS", "session")
             .current_dir(state.path())
@@ -350,4 +355,25 @@ fn supervisors_are_reaped() {
         assert!(Instant::now() < deadline, "children left: {left}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn the_default_wait_can_be_set() {
+    let mut client = Client::with_options(&["--wait-timeout", "300ms"]);
+    client.send(&json!({ "jsonrpc": "2.0", "id": "tools", "method": "tools/list" }));
+    let tools = client.response().to_string();
+    assert!(tools.contains("Default 0.3."), "{tools}");
+    // Well under the 50 seconds of the usual default, and under this test's patience.
+    client.start_call(
+        "run",
+        &json!({ "command": ["sleep", "60"], "name": "slow", "wait": true }),
+    );
+    let reply = client.response();
+    assert_eq!(reply["result"]["structuredContent"]["fired"], "timeout");
+    // A call's own `timeout_s` wins.
+    let start = Instant::now();
+    client.start_call("wait", &json!({ "id": "slow", "timeout_s": 1.5 }));
+    let reply = client.response();
+    assert_eq!(reply["result"]["structuredContent"]["fired"], "timeout");
+    assert!(start.elapsed() >= Duration::from_millis(1400));
 }
