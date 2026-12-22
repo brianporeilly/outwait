@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use outwait_core::job::{ErrorInfo, Event, IoMode, JobDir, JobState, Lingering};
 use outwait_core::log::Stream;
-use outwait_core::view::{self, Line, Streams};
+use outwait_core::view::{self, Line, Streams, Tail};
 use outwait_core::wait::{Fired, Outcome};
 use serde::Serialize;
 
@@ -62,6 +62,9 @@ pub(crate) struct Report {
     cursor: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     tail: Option<Vec<JsonLine>>,
+    /// With `tail`: the byte limit left out lines that were asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tail_truncated: Option<bool>,
     /// The tail as recorded, for the human form.
     #[serde(skip)]
     tail_lines: Vec<Line>,
@@ -128,12 +131,62 @@ fn millis_to_secs(millis: u64) -> f64 {
     millis as f64 / 1e3
 }
 
+/// How much output a wait's report includes, from the end.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TailLimit {
+    /// At most this many lines; `usize::MAX` for all.
+    pub(crate) lines: usize,
+    /// At most about this many bytes as printed (`0`: no limit), but at least one line.
+    pub(crate) max_bytes: usize,
+    /// Count the bytes of the JSON form, not of the text.
+    pub(crate) json: bool,
+}
+
+/// Recorded bytes to keep while reading the log, when the tail has a byte limit. A line can be far
+/// longer as recorded than as printed, for example a progress bar.
+const TAIL_BUFFER: usize = 8 << 20;
+
+impl TailLimit {
+    /// What to keep while reading the log, before it is known how long the lines are as printed.
+    fn while_reading(self) -> Tail {
+        Tail {
+            lines: self.lines,
+            bytes: if self.max_bytes == 0 {
+                0
+            } else {
+                self.max_bytes.max(TAIL_BUFFER)
+            },
+        }
+    }
+
+    /// The first of `lines` to print, so that they fit the byte limit.
+    fn first(self, lines: &[Line]) -> usize {
+        if self.max_bytes == 0 {
+            return 0;
+        }
+        let mut left = self.max_bytes;
+        let fitting = lines.iter().rev().take_while(|line| {
+            let json = JsonLine::new(line, &Render::JSON);
+            // One more for the comma or the newline.
+            let len = 1 + if self.json {
+                serde_json::to_string(&json).map_or(0, |json| json.len())
+            } else {
+                json.text.len()
+            };
+            let fits = len <= left;
+            left = left.saturating_sub(len);
+            fits
+        });
+        lines.len() - fitting.count().max(1).min(lines.len())
+    }
+}
+
 impl Report {
     /// Reads everything about the job. `tail` adds its last lines (for `wait`).
     pub(crate) fn build(
         dir: &JobDir,
         fired: Option<Fired>,
-        tail: Option<usize>,
+        tail: Option<TailLimit>,
     ) -> Result<Self, Failure> {
         let meta = dir.meta()?;
         let state = dir.state()?;
@@ -143,11 +196,13 @@ impl Report {
             } => Some((unix_ms, pid, io)),
             _ => None,
         });
-        let summary = view::summarize(
+        let mut summary = view::summarize(
             &dir.file(outwait_core::job::files::LOG),
-            tail.unwrap_or(0),
+            tail.map_or(Tail::NONE, TailLimit::while_reading),
             Streams::Both,
         )?;
+        let first = tail.map_or(0, |tail| tail.first(&summary.tail));
+        summary.tail.drain(..first);
         let now = now_unix_ms();
         let (state_name, draining, exit) = match &state {
             JobState::Running => ("running", false, None),
@@ -209,6 +264,7 @@ impl Report {
                     .map(|line| JsonLine::new(line, &Render::JSON))
                     .collect()
             }),
+            tail_truncated: tail.map(|_| first > 0 || summary.tail_truncated),
             tail_lines: summary.tail,
             warnings: Vec::new(),
         };
@@ -317,6 +373,13 @@ impl Report {
         color: bool,
     ) -> io::Result<()> {
         if self.tail.is_some() {
+            if self.tail_truncated == Some(true) {
+                writeln!(
+                    err,
+                    "note: earlier lines were left out (--max-bytes); `ow read {}` shows them",
+                    self.id
+                )?;
+            }
             let render = Render::new(false, color, MAX_LINE_CHARS);
             for line in &self.tail_lines {
                 writeln!(out, "{}", render.text(line))?;

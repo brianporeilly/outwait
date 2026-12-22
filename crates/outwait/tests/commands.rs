@@ -1378,3 +1378,79 @@ fn kill_by_tag_leaves_lost_jobs_alone() {
     let (reply, _) = state.json(&["kill", &id]);
     assert_eq!(reply["signalled"].as_array().unwrap().len(), 1);
 }
+
+// ---- the size of a wait's report ----
+
+#[test]
+fn wait_reports_are_limited_in_bytes() {
+    let state = State::new();
+    let line = format!("out:{}", "x".repeat(1500));
+    let id = state.run("wide", &[], &[line.as_str(); 30]);
+    let tail_bytes = |reply: &Value| serde_json::to_string(&reply["tail"]).unwrap().len();
+
+    let (reply, _) = state.json(&["wait", &id, "--tail", "30"]);
+    assert!(tail_bytes(&reply) <= 16 << 10, "{}", tail_bytes(&reply));
+    assert_eq!(reply["tail"].as_array().unwrap().len(), 10);
+    assert_eq!(reply["tail_truncated"], true);
+
+    let (reply, _) = state.json(&["wait", &id, "--tail", "all", "--max-bytes", "0"]);
+    assert_eq!(reply["tail"].as_array().unwrap().len(), 30);
+    assert_eq!(reply["tail_truncated"], false);
+    // At least one line, however small the limit.
+    let (reply, _) = state.json(&["wait", &id, "--max-bytes", "1"]);
+    assert_eq!(reply["tail"].as_array().unwrap().len(), 1);
+
+    // Many short lines are limited by their JSON form too.
+    let id = state.run("short", &[], &["out:x"; 1000]);
+    let (reply, _) = state.json(&["wait", &id, "--tail", "all"]);
+    assert!(tail_bytes(&reply) <= 16 << 10, "{}", tail_bytes(&reply));
+    assert_eq!(reply["tail_truncated"], true);
+
+    // As text the same lines are short enough.
+    let output = state
+        .ow()
+        .args(["wait", &id, "--tail", "all"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&output).lines().count(), 1001);
+    assert_eq!(stderr(&output), "");
+    let output = state
+        .ow()
+        .args(["wait", &id, "--tail", "all", "--max-bytes", "20"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&output).lines().count(), 11);
+    assert!(stderr(&output).contains("earlier lines were left out"));
+}
+
+/// The way for a harness's shell tool to detach from a slow command instead of killing it.
+#[test]
+fn run_returns_all_output_or_detaches() {
+    let state = State::new();
+    let program = outwait_testbin::path();
+    let program = program.to_str().unwrap();
+    let detach = ["run", "--wait", "--tail", "all", "--timeout"];
+    let (quick, code) = state.json(
+        &[
+            &detach[..],
+            &["30s", "--", program, "out:1", "err:2", "exit:3"],
+        ]
+        .concat(),
+    );
+    assert_eq!((code, &quick["fired"]), (3, &"exit".into()));
+    assert_eq!(quick["tail"].as_array().unwrap().len(), 2);
+    assert_eq!(quick["tail_truncated"], false);
+
+    let (slow, code) = state.json(
+        &[
+            &detach[..],
+            &["500ms", "--", program, "out:1", "sleep:60000"],
+        ]
+        .concat(),
+    );
+    assert_eq!((code, &slow["fired"]), (124, &"timeout".into()));
+    assert_eq!(slow["state"], "running");
+    assert_eq!(slow["tail"][0]["text"], "1");
+    let id = slow["id"].as_str().unwrap();
+    assert_eq!(state.json(&["status", id]).0["state"], "running");
+}

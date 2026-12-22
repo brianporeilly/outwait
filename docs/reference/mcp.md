@@ -11,8 +11,8 @@ The descriptions and parameters that the model sees come from `tools/list`, whic
 
 | Tool | Like | Required | Optional |
 | --- | --- | --- | --- |
-| `run` | [`ow run`](cli.md#ow-run) | `command` | `name`, `tags`, `cwd`, `env`, `io`, `reap_s`, `wait`, and `until`, `fail_on`, `stall_s`, `timeout_s`, `tail` as for `wait` |
-| `wait` | [`ow wait`](cli.md#ow-wait) | `id` | `until`, `fail_on`, `stall_s`, `timeout_s`, `since`, `tail` |
+| `run` | [`ow run`](cli.md#ow-run) | `command` | `name`, `tags`, `cwd`, `env`, `io`, `reap_s`, `wait`, and `until`, `fail_on`, `stall_s`, `timeout_s`, `tail`, `max_bytes` as for `wait` |
+| `wait` | [`ow wait`](cli.md#ow-wait) | `id` | `until`, `fail_on`, `stall_s`, `timeout_s`, `since`, `tail`, `max_bytes` |
 | `read` | [`ow read`](cli.md#ow-read) | `id` | `grep`, `context`, `head`, `tail`, `stream`, `since`, `max_bytes` |
 | `status` | [`ow status`](cli.md#ow-status) | `id` | |
 | `list` | [`ow ls`](cli.md#ow-ls) | | `below`, `name`, `tag`, `states`, `limit` |
@@ -25,7 +25,10 @@ Differences from the CLI:
 - **`cwd`** must be absolute. Without it, a job runs where the client started the server.
 - **Durations** are numbers of seconds.
 - **`timeout_s` defaults to 50**, under the 60 seconds after which common clients give up on a call.
-- **`max_bytes` defaults to 16384.** It counts output, before it is wrapped in JSON.
+- **`max_bytes` defaults to 16384.** For `read` it counts output, before it is wrapped in JSON; for
+  `wait` and `run` it counts the lines in their JSON form, as
+  [`ow wait`](cli.md#output-in-the-report) does.
+- **`tail`** is a number; for all output that fits `max_bytes`, use a large one.
 
 ## Replies
 

@@ -44,6 +44,11 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           ],
           "type": "string"
         },
+        "max_bytes": {
+          "description": "Include at most about this much output, leaving out the oldest lines (`tail_truncated`). Default 16384; 0 for no limit.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "name": {
           "description": "Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ...",
           "type": "string"
@@ -66,7 +71,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "type": "array"
         },
         "tail": {
-          "description": "How many of the last lines of output to include. Default 10.",
+          "description": "How many of the last lines of output to include. Default 10. Use a large number for all output that fits `max_bytes`.",
           "minimum": 0,
           "type": "integer"
         },
@@ -108,6 +113,11 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "description": "Job id, or a name for that name's newest job.",
           "type": "string"
         },
+        "max_bytes": {
+          "description": "Include at most about this much output, leaving out the oldest lines (`tail_truncated`). Default 16384; 0 for no limit.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "since": {
           "description": "Match output from this cursor on, for example `match.cursor` of an earlier reply. Default 0, the start.",
           "minimum": 0,
@@ -119,7 +129,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "type": "number"
         },
         "tail": {
-          "description": "How many of the last lines of output to include. Default 10.",
+          "description": "How many of the last lines of output to include. Default 10. Use a large number for all output that fits `max_bytes`.",
           "minimum": 0,
           "type": "integer"
         },
