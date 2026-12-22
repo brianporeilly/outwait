@@ -14,10 +14,14 @@ pub(crate) struct Word {
     pub(crate) nested: Vec<Vec<Item>>,
 }
 
-/// One command of a pipeline: its words, without redirections.
+/// One command of a pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Command {
+    /// Without redirections.
     pub(crate) words: Vec<Word>,
+    /// Whether it reads its input from somewhere or writes to a file. Joining outputs (`2>&1`) and
+    /// `/dev/null` don't count.
+    pub(crate) redirected: bool,
 }
 
 /// A script as a flat list, in order.
@@ -28,8 +32,18 @@ pub(crate) enum Item {
     Pipeline(Vec<Command>),
     /// `while`, `until` or `for`; what follows is its condition, then its body.
     LoopStart,
+    /// `do`: the loop's condition ends and its body starts.
+    LoopBody,
     /// `done`.
     LoopEnd,
+    /// `if` or `elif`; what follows is its condition.
+    If,
+    /// `then`.
+    Then,
+    /// `fi`.
+    Fi,
+    /// `&&` or `||` between the pipelines before and after it.
+    AndOr,
 }
 
 /// How deep substitutions may nest.
@@ -93,7 +107,11 @@ impl<'a> Parser<'a> {
                 return self.heredocs.is_empty().then_some(());
             }
             if self.eat("\n") {
-                self.end_pipeline();
+                // After a `|` the pipeline goes on in the next line.
+                let goes_on = !self.pipeline.is_empty() && self.command.words.is_empty();
+                if !goes_on {
+                    self.end_pipeline();
+                }
                 self.skip_heredocs()?;
             } else if self.rest.starts_with('#') {
                 self.rest = &self.rest[self.rest.find('\n').unwrap_or(self.rest.len())..];
@@ -101,6 +119,7 @@ impl<'a> Parser<'a> {
                 self.redirection()?;
             } else if self.eat("&&") || self.eat("||") {
                 self.end_pipeline();
+                self.items.push(Item::AndOr);
             } else if self.eat("|&") || self.eat("|") {
                 self.end_command();
             } else if self.eat(";") || self.eat("&") || self.eat("(") || self.eat(")") {
@@ -136,11 +155,12 @@ impl<'a> Parser<'a> {
                         return;
                     }
                 }
-                "done" => {
-                    self.items.push(Item::LoopEnd);
-                    return;
-                }
-                "do" | "if" | "then" | "elif" | "else" | "fi" | "!" | "{" | "}" | "time" => return,
+                "do" => return self.items.push(Item::LoopBody),
+                "done" => return self.items.push(Item::LoopEnd),
+                "if" | "elif" => return self.items.push(Item::If),
+                "then" => return self.items.push(Item::Then),
+                "fi" => return self.items.push(Item::Fi),
+                "else" | "!" | "{" | "}" | "time" => return,
                 _ => {}
             }
         }
@@ -161,10 +181,12 @@ impl<'a> Parser<'a> {
 
     fn redirection(&mut self) -> Option<()> {
         if self.eat("<<<") {
+            self.command.redirected = true;
             self.skip_blanks();
             return self.word().map(drop);
         }
         if self.eat("<<") {
+            self.command.redirected = true;
             let tabs = self.eat("-");
             self.skip_blanks();
             let delimiter = self.word()?.text;
@@ -172,13 +194,18 @@ impl<'a> Parser<'a> {
             return Some(());
         }
         if self.eat("<(") || self.eat(">(") {
+            self.command.redirected = true;
             return self.until_paren().map(drop);
         }
         // The longest first.
         for operator in ["&>>", "&>", ">>", ">&", ">|", "<&", "<>", ">", "<"] {
             if self.eat(operator) {
                 self.skip_blanks();
-                return self.word().map(drop);
+                let target = self.word()?.text;
+                let is_fd = operator.ends_with('&')
+                    && target.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+                self.command.redirected |= !is_fd && target != "/dev/null";
+                return Some(());
             }
         }
         None
@@ -318,7 +345,12 @@ mod tests {
             .iter()
             .map(|item| match item {
                 Item::LoopStart => "[".to_owned(),
+                Item::LoopBody => "do".to_owned(),
                 Item::LoopEnd => "]".to_owned(),
+                Item::If => "if".to_owned(),
+                Item::Then => "then".to_owned(),
+                Item::Fi => "fi".to_owned(),
+                Item::AndOr => "&&".to_owned(),
                 Item::Pipeline(commands) => {
                     let commands: Vec<String> = commands
                         .iter()
@@ -341,7 +373,7 @@ mod tests {
     #[test]
     fn finds_commands_and_pipelines() {
         for (script, expected) in [
-            ("cd a && b -c 2>&1 | tail -5", "cd,a ; b,-c|tail,-5"),
+            ("cd a && b -c 2>&1 | tail -5", "cd,a ; && ; b,-c|tail,-5"),
             ("a 2>/dev/null >>x &>y <z | b", "a|b"),
             ("a |& b; c & d", "a|b ; c ; d"),
             ("a 'x | y' \"z; $V\" e\\ f", "a,x | y,z; $V,e f"),
@@ -353,9 +385,11 @@ mod tests {
             ("diff <(a | b) c", "diff,c"),
             ("echo 5 2 >x", "echo,5,2"),
             ("a $((1 + (2))) ${B:-c d}", "a,$((1 + (2))),${B:-c d}"),
-            ("until a; do b; done | c", "[ ; a ; b ; ] ; |c"),
-            ("for i in 1 2; do a; done", "[ ; for,i,in,1,2 ; a ; ]"),
-            ("if ! a; then b; fi", "a ; b"),
+            ("until a; do b; done | c", "[ ; a ; do ; b ; ] ; |c"),
+            ("for i in 1 2; do a; done", "[ ; for,i,in,1,2 ; do ; a ; ]"),
+            ("if ! a; then b; fi", "if ; a ; then ; b ; fi"),
+            ("a |\n\n # c\n b\nc", "a|b ; c"),
+            ("a <<E |\nx\nE\nb", "a|b"),
         ] {
             assert_eq!(show(script).as_deref(), Some(expected), "{script}");
         }
@@ -370,6 +404,26 @@ mod tests {
         let words = &commands[0].words;
         assert_eq!(words[0].nested, [parse("a | b").unwrap()]);
         assert_eq!(words[2].raw, "'d e'");
+    }
+
+    #[test]
+    fn tells_which_commands_are_redirected() {
+        for (script, expected) in [
+            ("a 2>&1", false),
+            ("a >&2 2>/dev/null </dev/null", false),
+            ("a < x", true),
+            ("a 2>x", true),
+            ("a &>x", true),
+            ("a <<E\nE", true),
+            ("a <<< x", true),
+            ("a <(b)", true),
+        ] {
+            let items = parse(script).unwrap();
+            let Item::Pipeline(commands) = &items[0] else {
+                panic!("{items:?}")
+            };
+            assert_eq!(commands[0].redirected, expected, "{script}");
+        }
     }
 
     #[test]

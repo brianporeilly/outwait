@@ -479,8 +479,16 @@ flags patterns that lose time or an exit code, not commands that might be slow
 | `filtered_command` | a known build or test command piped into `tail`, `head`, `grep`, `rg`, `sed`, `awk`, `tee` or `less`, which hides its exit code | `cargo test 2>&1 \| tail -20` |
 | `filtered_wait` | `ow wait`, or an `ow run` that waits, piped into one of these | `ow wait build \| tail` |
 
-It looks into `sh -c '...'`, `$(...)` and the command of `ow run`. Not flagged: loops that check something
-remote, such as `curl`; a pipe in a line that uses `pipefail` or `PIPESTATUS`; and lines it can't read.
+Not flagged, because `ow` can't help or isn't needed:
+
+- loops whose condition depends on something else, such as `curl`. In a `for` or `while true` loop, only a
+  check that decides on `break` or `exit` counts;
+- a pipe with `pipefail` on, or followed by a command that reads `PIPESTATUS`;
+- a build that reads its input from a file or pipe, or writes to a file, which `ow run` wouldn't do;
+- `--help`, `--version` and the like;
+- lines it can't read.
+
+It looks into `sh -c '...'`, `$(...)` and the command of `ow run`.
 
 Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
 

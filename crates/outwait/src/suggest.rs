@@ -4,6 +4,7 @@
 //! A harness may refuse what is flagged here, so a rule must be right about what the line does. When
 //! in doubt, nothing is flagged.
 
+use clap::CommandFactory;
 use outwait_core::job::validate_name;
 use serde::Serialize;
 
@@ -34,9 +35,7 @@ const FILTERS: [&str; 10] = [
 pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
     let mut found = Vec::new();
     if let Some(items) = shell::parse(line) {
-        // With these the exit code isn't lost.
-        let keeps_status = line.contains("pipefail") || line.to_lowercase().contains("pipestatus");
-        check(&items, keeps_status, 0, &mut found);
+        check(&items, false, 0, &mut found);
     }
     let mut seen = Vec::new();
     found.retain(|suggestion: &Suggestion| {
@@ -47,13 +46,19 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
     found
 }
 
-fn check(items: &[Item], keeps_status: bool, depth: usize, found: &mut Vec<Suggestion>) {
+/// Adds what it finds in a script to `found`. `pipefail` says whether that option is on, so that a
+/// pipe doesn't hide a failure.
+fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Suggestion>) {
     if depth > MAX_DEPTH {
         return;
     }
     let mut loops: Vec<LoopFacts> = Vec::new();
     let mut slept = false;
-    for item in items {
+    for (at, item) in items.iter().enumerate() {
+        let rest = &items[at + 1..];
+        if let Some(facts) = loops.last_mut() {
+            facts.add(item, rest.first() == Some(&Item::AndOr));
+        }
         match item {
             Item::LoopStart => {
                 slept = false;
@@ -66,9 +71,6 @@ fn check(items: &[Item], keeps_status: bool, depth: usize, found: &mut Vec<Sugge
                 }
             }
             Item::Pipeline(pipeline) => {
-                for facts in &mut loops {
-                    facts.add(pipeline);
-                }
                 if loops.is_empty()
                     && slept
                     && let Some(check) = pipeline.first().and_then(local_check)
@@ -76,20 +78,64 @@ fn check(items: &[Item], keeps_status: bool, depth: usize, found: &mut Vec<Sugge
                     found.push(sleep_then_check(check));
                 }
                 slept = sleeps(pipeline).is_some_and(|seconds| seconds >= MIN_SLEEP_S);
-                if !keeps_status {
+                if let [command] = pipeline.as_slice()
+                    && let Some(on) = sets_pipefail(command)
+                {
+                    pipefail = on;
+                }
+                if !pipefail && !reads_pipestatus(rest) {
                     found.extend(filtered(pipeline));
                 }
                 for command in pipeline {
                     for nested in command.words.iter().flat_map(|word| &word.nested) {
-                        check(nested, keeps_status, depth + 1, found);
+                        check(nested, pipefail, depth + 1, found);
                     }
-                    if let Some(items) = inner_script(command) {
-                        check(&items, keeps_status, depth + 1, found);
+                    if let Some((items, pipefail)) = inner_script(command) {
+                        check(&items, pipefail, depth + 1, found);
                     }
                 }
             }
+            Item::LoopBody | Item::If | Item::Then | Item::Fi | Item::AndOr => {}
         }
     }
+}
+
+/// Whether a command turns the shell's `pipefail` option on or off.
+fn sets_pipefail(command: &Command) -> Option<bool> {
+    let (name, arguments) = program(command)?;
+    let has = |wanted: &str| arguments.iter().any(|word| word.text == wanted);
+    match name {
+        "set" => pipefail_option(arguments),
+        "shopt" if has("pipefail") => Some(!arguments.iter().any(|w| is_short_flag(&w.text, 'u'))),
+        "setopt" | "unsetopt" if has("pipefail") || has("pipe_fail") => Some(name == "setopt"),
+        _ => None,
+    }
+}
+
+/// The last `-o pipefail` (also as in `-euo pipefail`) or `+o pipefail` in a shell's options.
+fn pipefail_option(arguments: &[Word]) -> Option<bool> {
+    arguments
+        .windows(2)
+        .filter(|pair| pair[1].text == "pipefail" && pair[0].text.ends_with('o'))
+        .filter_map(|pair| match pair[0].text.as_bytes().first() {
+            Some(b'-') => Some(true),
+            Some(b'+') => Some(false),
+            _ => None,
+        })
+        .next_back()
+}
+
+/// Whether the next pipeline reads the exit codes of the one before it.
+fn reads_pipestatus(rest: &[Item]) -> bool {
+    let next = rest.iter().find_map(|item| match item {
+        Item::Pipeline(pipeline) => Some(pipeline),
+        _ => None,
+    });
+    next.into_iter()
+        .flatten()
+        .flat_map(|command| &command.words)
+        // `PIPESTATUS` in Bash, `pipestatus` in Zsh.
+        .any(|word| !word.raw.starts_with('\'') && word.text.to_lowercase().contains("pipestatus"))
 }
 
 /// What a line looks at to see whether something is done.
@@ -105,46 +151,94 @@ enum Check {
     Job,
 }
 
+/// Where in a loop the next command is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    #[default]
+    Condition,
+    Body,
+    /// Between `if` and `then` in the body.
+    BodyIf,
+}
+
 /// What a loop does.
 #[derive(Debug, Default)]
 struct LoopFacts {
+    part: Part,
     sleeps: bool,
-    /// It goes through input, as in `while read`.
-    reads: bool,
-    check: Option<Check>,
+    /// What the condition looks at.
+    condition: Option<Check>,
+    /// The condition depends on something else, for example a request to a server.
+    other: bool,
+    /// What the body looks at to decide on leaving the loop.
+    leaves: Option<Check>,
+    /// What the `if` that the loop is in looks at.
+    tested: Option<Check>,
+    /// What the command before `&&` or `||` looks at.
+    before: Option<Check>,
 }
 
 impl LoopFacts {
-    fn add(&mut self, pipeline: &[Command]) {
-        self.sleeps |= sleeps(pipeline).is_some();
-        let Some(first) = pipeline.first() else {
-            return;
-        };
-        self.reads |= pipeline
-            .iter()
-            .any(|command| program(command).is_some_and(|(name, _)| name == "read"));
-        self.see(local_check(first));
-        // `[ -n "$(pgrep x)" ]`
-        for nested in first.words.iter().flat_map(|word| &word.nested) {
-            for item in nested {
-                if let Item::Pipeline(pipeline) = item {
-                    self.see(pipeline.first().and_then(local_check));
+    /// Takes in the next item; `and_or` says whether `&&` or `||` follows it.
+    fn add(&mut self, item: &Item, and_or: bool) {
+        match item {
+            Item::LoopBody => self.part = Part::Body,
+            Item::If if self.part == Part::Body => self.part = Part::BodyIf,
+            Item::Then if self.part == Part::BodyIf => self.part = Part::Body,
+            Item::Fi => self.tested = None,
+            Item::Pipeline(pipeline) => {
+                self.sleeps |= sleeps(pipeline).is_some();
+                if self.part == Part::Condition {
+                    self.add_condition(pipeline);
+                } else {
+                    self.add_body(pipeline, and_or);
                 }
             }
+            _ => {}
         }
     }
 
-    fn see(&mut self, check: Option<Check>) {
-        if self.check.is_none() || check == Some(Check::CommandLine) {
-            self.check = check.or(self.check);
+    fn add_condition(&mut self, pipeline: &[Command]) {
+        let neutral = |command: &Command| {
+            program(command).is_some_and(|(name, arguments)| match name {
+                "for" | "sleep" | "true" | ":" | "echo" => true,
+                // A counter, but not the output of a command.
+                "test" | "[" | "[[" => arguments.iter().all(|word| word.nested.is_empty()),
+                _ => false,
+            })
+        };
+        let reads = pipeline
+            .iter()
+            .any(|command| program(command).is_some_and(|(name, _)| name == "read"));
+        match looks_at(pipeline) {
+            Some(check) if !reads => see(&mut self.condition, check),
+            _ => self.other |= reads || !pipeline.first().is_some_and(neutral),
         }
+    }
+
+    /// A look at something only counts if it decides whether `break` or `exit` runs. Otherwise it
+    /// may just show progress.
+    fn add_body(&mut self, pipeline: &[Command], and_or: bool) {
+        let leaves = pipeline
+            .first()
+            .and_then(program)
+            .is_some_and(|(name, _)| matches!(name, "break" | "exit" | "return"));
+        if leaves && let Some(check) = self.before.or(self.tested) {
+            see(&mut self.leaves, check);
+        }
+        let check = looks_at(pipeline);
+        if self.part == Part::BodyIf {
+            self.tested = check;
+        }
+        self.before = check.filter(|_| and_or);
     }
 
     fn suggestion(&self) -> Option<Suggestion> {
-        if !self.sleeps || self.reads {
+        if !self.sleeps || self.other {
             return None;
         }
-        let why = match self.check? {
+        let check = self.condition.or(self.leaves)?;
+        let why = match check {
             Check::CommandLine => {
                 "This loop waits for a process with `pgrep -f`, which also matches the shell running \
                  the loop, so it may never end. It also can't tell you the exit code."
@@ -159,7 +253,7 @@ impl LoopFacts {
             }
             Check::Job => "This loop polls a job that `ow wait` can wait for.",
         };
-        let instead = if self.check == Some(Check::Job) {
+        let instead = if check == Check::Job {
             "`ow wait ID --timeout 100s` returns when the job ends; add `--until REGEX` for a line of \
              output"
         } else {
@@ -171,6 +265,33 @@ impl LoopFacts {
             instead: instead.to_owned(),
         })
     }
+}
+
+/// Adds a check; the one that may never end is the most important to name.
+fn see(known: &mut Option<Check>, check: Check) {
+    if known.is_none() || check == Check::CommandLine {
+        *known = Some(check);
+    }
+}
+
+/// What a pipeline looks at: its first command, or all the commands in a test such as
+/// `[ -n "$(pgrep x)" ]`.
+fn looks_at(pipeline: &[Command]) -> Option<Check> {
+    let first = pipeline.first()?;
+    if let Some(check) = local_check(first) {
+        return Some(check);
+    }
+    let (name, arguments) = program(first)?;
+    if !matches!(name, "test" | "[" | "[[") {
+        return None;
+    }
+    let mut seen = None;
+    for item in arguments.iter().flat_map(|word| &word.nested).flatten() {
+        if let Item::Pipeline(pipeline) = item {
+            see(&mut seen, pipeline.first().and_then(local_check)?);
+        }
+    }
+    seen
 }
 
 const WAIT_FOR_JOB: &str = "start the command with `ow run --name NAME -- COMMAND`, then \
@@ -267,14 +388,11 @@ fn filtered(pipeline: &[Command]) -> Option<Suggestion> {
     if matches!(name, "ow" | "outwait") {
         let waits = match arguments.first()?.text.as_str() {
             "wait" => true,
-            "run" => arguments
-                .iter()
-                .take_while(|word| word.text != "--")
-                .any(|word| {
-                    ["--wait", "--until", "--fail-on", "--stall"]
-                        .iter()
-                        .any(|flag| word.text.split('=').next() == Some(flag))
-                }),
+            "run" => split_run(&arguments[1..]).0.iter().any(|word| {
+                ["--wait", "--until", "--fail-on", "--stall"]
+                    .iter()
+                    .any(|flag| word.text.split('=').next() == Some(flag))
+            }),
             _ => false,
         };
         return waits.then(|| Suggestion {
@@ -286,7 +404,9 @@ fn filtered(pipeline: &[Command]) -> Option<Suggestion> {
                     .to_owned(),
         });
     }
-    if !is_build(name, arguments) {
+    // The suggested command wouldn't get the input, or write the file.
+    let uses_stdin = |word: &Word| matches!(word.text.as_str(), "-" | "/dev/stdin");
+    if !is_build(name, arguments) || first.redirected || arguments.iter().any(uses_stdin) {
         return None;
     }
     let task = task_name(name, arguments);
@@ -294,8 +414,8 @@ fn filtered(pipeline: &[Command]) -> Option<Suggestion> {
         code: "filtered_command",
         why: why(&format!("`{name}`")),
         instead: format!(
-            "`ow run --name {task} --wait --tail 40 --timeout 100s {}` keeps the exit code and all of \
-             the output; `ow read {task} --grep REGEX` searches it, and if it is still running, \
+            "run `ow run --name {task} --wait --tail 40 --timeout 100s {}` in place of the pipeline; it \
+             keeps the exit code and all of the output; `ow read {task} --grep REGEX` searches it, and if it is still running, \
              `ow wait {task}` goes on waiting",
             as_arguments(first)
         ),
@@ -347,9 +467,29 @@ fn is_build(name: &str, arguments: &[Word]) -> bool {
     let is_info = arguments.iter().any(|word| {
         matches!(
             word.text.as_str(),
-            "--help" | "-h" | "--version" | "-V" | "--list" | "--dry-run" | "-n"
+            "--help"
+                | "-h"
+                | "--version"
+                | "-V"
+                | "--list"
+                | "--dry-run"
+                | "-n"
+                | "--collect-only"
+                | "--co"
+                | "--show-only"
+                | "-N"
         )
-    });
+    }) || match name {
+        "make" | "gmake" | "gradle" | "gradlew" | "mvn" | "mvnw" | "tsc" => {
+            arguments.iter().any(|word| word.text == "-v")
+        }
+        "just" => arguments
+            .iter()
+            .any(|word| matches!(&*word.text, "-l" | "--summary" | "--show" | "-s")),
+        _ => false,
+    } || arguments
+        .first()
+        .is_some_and(|word| matches!(&*word.text, "help" | "tasks"));
     if is_info {
         return false;
     }
@@ -411,7 +551,8 @@ fn program(command: &Command) -> Option<(&str, &[Word])> {
         let name = first.text.rsplit('/').next()?;
         // How many operands come before the command.
         let operands = match name {
-            "env" | "nohup" | "nice" | "command" | "exec" | "sudo" | "stdbuf" | "xvfb-run" => 0,
+            // Not `command` and `exec`: they are part of the shell, so `ow run` can't start them.
+            "env" | "nohup" | "nice" | "sudo" | "stdbuf" | "xvfb-run" => 0,
             "timeout" => 1,
             "uv" | "poetry" | "pipenv" if rest.first().is_some_and(|word| word.text == "run") => 1,
             "bundle" if rest.first().is_some_and(|word| word.text == "exec") => 1,
@@ -431,13 +572,39 @@ fn program(command: &Command) -> Option<(&str, &[Word])> {
     }
 }
 
-/// The script of `sh -c SCRIPT`, also as the command of `ow run`.
-fn inner_script(command: &Command) -> Option<Vec<Item>> {
-    let (mut name, mut arguments) = program(command)?;
+/// Splits what follows `ow run` into its options and the command.
+fn split_run(arguments: &[Word]) -> (&[Word], &[Word]) {
+    let cli = crate::Cli::command();
+    let takes_value = |option: &str| {
+        cli.find_subcommand("run")
+            .into_iter()
+            .flat_map(clap::Command::get_arguments)
+            .any(|arg| arg.get_long() == Some(option) && arg.get_action().takes_values())
+    };
+    let mut at = 0;
+    while let Some(word) = arguments.get(at) {
+        if word.text == "--" {
+            return (&arguments[..at], &arguments[at + 1..]);
+        }
+        if !word.text.starts_with('-') {
+            break;
+        }
+        // `--name=x` is one word, so its value isn't looked for.
+        let option = word.text.trim_start_matches('-');
+        at += if takes_value(option) { 2 } else { 1 };
+    }
+    arguments.split_at(at.min(arguments.len()))
+}
+
+/// The script of `sh -c SCRIPT`, also as the command of `ow run`, and whether it starts with
+/// `pipefail` on.
+fn inner_script(command: &Command) -> Option<(Vec<Item>, bool)> {
+    let (name, arguments) = program(command)?;
     if matches!(name, "ow" | "outwait") && arguments.first()?.text == "run" {
-        let at = arguments.iter().position(|word| word.text == "--")?;
-        let (first, rest) = arguments[at + 1..].split_first()?;
-        (name, arguments) = (first.text.rsplit('/').next()?, rest);
+        return inner_script(&Command {
+            words: split_run(&arguments[1..]).1.to_vec(),
+            redirected: false,
+        });
     }
     if !matches!(name, "sh" | "bash" | "zsh" | "dash") {
         return None;
@@ -445,7 +612,8 @@ fn inner_script(command: &Command) -> Option<Vec<Item>> {
     let at = arguments
         .iter()
         .position(|word| is_short_flag(&word.text, 'c'))?;
-    shell::parse(&arguments.get(at + 1)?.text)
+    let items = shell::parse(&arguments.get(at + 1)?.text)?;
+    Some((items, pipefail_option(&arguments[..at]).unwrap_or(false)))
 }
 
 #[cfg(test)]
@@ -468,6 +636,9 @@ mod tests {
             r#"while [ -n "$(pgrep rustc)" ]; do sleep 2; done"#,
             "for i in $(seq 60); do pgrep make || break; sleep 5; done",
             "while true; do if grep -q ok out.txt; then break; fi; sleep 3; done",
+            "while true; do pgrep x && { sleep 2; continue; }; pgrep y || break; done",
+            "while [ $i -lt 9 ]; do if [ -f done ]; then echo ok; exit 0; fi; sleep 1; done",
+            "until grep -q ok log || [ $i -gt 60 ]; do curl -s localhost; sleep 1; done",
             "bash -c 'until test -s out; do sleep 1; done'",
             "until ow status build --json | grep -q exited; do sleep 5; done",
         ] {
@@ -501,12 +672,21 @@ mod tests {
             "./gradlew build | grep -v warn",
             "ow run --name t -- sh -c 'cargo test | tail'",
             "podman build . | tail -3",
+            "cargo test |\n  tail",
+            "cargo test 2>/dev/null </dev/null | tail",
+            "set +o pipefail; cargo test | tail",
+            "set -o pipefail; set +o pipefail; cargo test | tail",
+            "cargo test | tail # pipefail",
+            "echo pipefail; cargo test | tail",
+            "cargo test | tail; date; echo ${PIPESTATUS[0]}",
+            "set -o pipefail; bash -c 'cargo test | tail'",
         ] {
             assert_eq!(codes(line), ["filtered_command"], "{line}");
         }
         for line in [
             "ow wait build | tail -5",
             "ow run --until=x -- make | grep y",
+            "ow run --name x --wait make | tail",
         ] {
             assert_eq!(codes(line), ["filtered_wait"], "{line}");
         }
@@ -517,8 +697,8 @@ mod tests {
         let suggestion = &suggest("RUST_LOG='a b' cargo test -p 'my app' 2>&1 | tail -20")[0];
         assert!(
             suggestion.instead.starts_with(
-                "`ow run --name test --wait --tail 40 --timeout 100s --env RUST_LOG='a b' -- cargo \
-                 test -p 'my app'` keeps"
+                "run `ow run --name test --wait --tail 40 --timeout 100s --env RUST_LOG='a b' -- cargo \
+                 test -p 'my app'` in place of the pipeline;"
             ),
             "{}",
             suggestion.instead
@@ -541,6 +721,22 @@ mod tests {
             "cargo test && git status | head",
             "set -o pipefail; cargo test | tail",
             "cargo test | tail; echo ${PIPESTATUS[0]}",
+            "set -euo pipefail\ncd x && cargo test | tail",
+            "bash -eo pipefail -c 'cargo test | tail'",
+            "setopt pipefail; cargo test | tail",
+            // `ow run` has no input, and wouldn't write the file.
+            "make -f - < ci.mk | tail",
+            "make -f - <<'E' | tail\nall:\nE",
+            "sh -c 'make -f - | tail' < ci.mk",
+            "make 2>err.log | tail; cat err.log",
+            // These start nothing slow.
+            "command -v make | grep -q /usr/bin",
+            "make help | head",
+            "make -v | head -1",
+            "pytest --collect-only -q | tail",
+            // `--wait` belongs to the command.
+            "ow run docker compose up --wait | tail -1",
+            "ow run --name x docker compose up --wait | tail -1",
             "cargo --version | head -1",
             "cargo test --help | grep -A3 nocapture",
             "cargo metadata | jq .packages | head",
@@ -550,7 +746,12 @@ mod tests {
             "git log | head; grep 'cargo test | tail' README.md",
             "echo 'cargo test | tail'",
             "git commit -F - <<'EOF'\nuntil pgrep -f x; do sleep 1; done\nEOF",
-            // Remote things aren't jobs that `ow` could wait for.
+            // Remote things aren't jobs that `ow` could wait for, whatever else the loop shows.
+            "until curl -fsS example.org; do tail -1 health.log; sleep 5; done",
+            "until curl -fsS example.org || grep -q bad log; do sleep 5; done",
+            "while true; do tail -1 x.log; curl -s localhost && break; sleep 5; done",
+            "while true; do if curl -s localhost; then break; fi; cat x.log; sleep 5; done",
+            "while [ \"$(curl -s x)\" != ok ]; do cat x.log; sleep 5; done",
             "until curl -sf localhost:8080/health; do sleep 1; done",
             "until curl -s localhost:8080 | grep -q ok; do sleep 1; done",
             "while [ \"$(gh run view 5 --json status -q .status)\" != completed ]; do sleep 30; done",
