@@ -327,6 +327,7 @@ mod tests {
     fn lists_this_process_tree() {
         use std::os::unix::process::CommandExt;
 
+        let _children = crate::testing::own_children();
         let mut child = std::process::Command::new(outwait_testbin::path())
             .arg("sleep:60000")
             .process_group(0)

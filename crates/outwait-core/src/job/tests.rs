@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::*;
 use crate::log::{Item, LogReader, Stream};
 use crate::supervisor;
+use crate::testing::own_children;
 
 fn testbin_spec(steps: &[&str]) -> JobSpec {
     let mut argv = vec![OsString::from(outwait_testbin::path())];
@@ -13,12 +14,18 @@ fn testbin_spec(steps: &[&str]) -> JobSpec {
     JobSpec::new(argv, ".")
 }
 
+/// Supervises a job in this process.
+fn supervise(dir: &JobDir, handshake: &mut Vec<u8>) -> Result<ExitRecord, JobError> {
+    let _children = own_children();
+    supervisor::run(dir.path(), handshake)
+}
+
 /// Runs a job to completion in this process (no detached supervisor).
 fn run_inline(spec: &JobSpec) -> (tempfile::TempDir, JobDir, ExitRecord, Handshake) {
     let state = tempfile::tempdir().unwrap();
     let dir = create(state.path(), spec).unwrap();
     let mut handshake = Vec::new();
-    let exit = supervisor::run(dir.path(), &mut handshake).unwrap();
+    let exit = supervise(&dir, &mut handshake).unwrap();
     let handshake = serde_json::from_slice(&handshake).unwrap();
     (state, dir, exit, handshake)
 }
@@ -257,7 +264,7 @@ fn records_a_command_that_cannot_start() {
 #[test]
 fn a_directory_is_supervised_once() {
     let (_state, dir, _exit, _) = run_inline(&testbin_spec(&[]));
-    let error = supervisor::run(dir.path(), &mut Vec::new()).unwrap_err();
+    let error = supervise(&dir, &mut Vec::new()).unwrap_err();
     assert_eq!(error.code(), "already_supervised");
 }
 
@@ -321,7 +328,7 @@ fn gc_keeps_running_and_recent_jobs_and_the_newest_of_each_name() {
         let mut spec = testbin_spec(&["out:x"]);
         spec.name = Some(name.into());
         let dir = create(state.path(), &spec).unwrap();
-        supervisor::run(dir.path(), &mut Vec::new()).unwrap();
+        supervise(&dir, &mut Vec::new()).unwrap();
         ids.push(dir.meta().unwrap().id);
     }
     assert_eq!(ids, ["build-1", "build-2", "build-3", "test-1"]);
