@@ -476,7 +476,7 @@ flags patterns that lose time or an exit code, not commands that might be slow
 | --- | --- | --- |
 | `wait_loop` | a loop with `sleep` that checks a local process, file or job | `until ! pgrep -f "make test"; do sleep 5; done` |
 | `sleep_then_check` | `sleep` for 5 seconds or more, and then such a check | `sleep 60; tail build.log` |
-| `filtered_command` | a known build or test command piped into `tail`, `head`, `grep`, `rg`, `sed`, `awk`, `tee` or `less`, which hides its exit code | `cargo test 2>&1 \| tail -20` |
+| `filtered_command` | a known build or test command piped into `tail`, `head`, `grep`, `rg`, `sed`, `awk` or `less`, which hides its exit code | `cargo test 2>&1 \| tail -20` |
 | `filtered_wait` | `ow wait`, or an `ow run` that waits, piped into one of these | `ow wait build \| tail` |
 
 Not flagged, because `ow` can't help or isn't needed:
@@ -484,6 +484,11 @@ Not flagged, because `ow` can't help or isn't needed:
 - loops whose condition depends on something else, such as `curl`. In a `for` or `while true` loop, only a
   check that decides on `break` or `exit` counts;
 - a pipe with `pipefail` on, or followed by a command that reads `PIPESTATUS`;
+- loops that do more than look and wait, such as retrying a command or stopping a process, and waits for a
+  process that the line stopped;
+- waits for locks, sockets and devices;
+- a pipe that does more than show output: one that writes a file (`tee build.log`, `> out.txt`), has another
+  program in it (`jq`), or ends in `grep -q`;
 - a build that reads its input from a file or pipe, or writes to a file, which `ow run` wouldn't do;
 - `--help`, `--version` and the like;
 - lines it can't read.

@@ -26,9 +26,15 @@ const MAX_DEPTH: usize = 4;
 /// Shortest `sleep` before a check that counts as waiting for something, in seconds.
 const MIN_SLEEP_S: f64 = 5.0;
 
-/// Programs that pass on only part of their input, or whose exit code replaces the command's.
-const FILTERS: [&str; 10] = [
-    "tail", "head", "grep", "egrep", "fgrep", "rg", "sed", "awk", "tee", "less",
+/// Programs that only show their input, or part of it. Not `tee`, which writes files.
+const FILTERS: [&str; 9] = [
+    "tail", "head", "grep", "egrep", "fgrep", "rg", "sed", "awk", "less",
+];
+
+/// Commands in a loop that neither change nor start anything.
+const PASSIVE: [&str; 15] = [
+    "sleep", "echo", "printf", "date", "true", ":", "test", "[", "[[", "break", "exit", "return",
+    "continue", "ls", "wc",
 ];
 
 /// Suggestions for a shell line; none if it is fine or can't be read.
@@ -54,6 +60,8 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
     }
     let mut loops: Vec<LoopFacts> = Vec::new();
     let mut slept = false;
+    // Waiting for a process to end after stopping it is no job for `ow`.
+    let mut stopped = false;
     for (at, item) in items.iter().enumerate() {
         let rest = &items[at + 1..];
         if let Some(facts) = loops.last_mut() {
@@ -67,16 +75,18 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
             Item::LoopEnd => {
                 slept = false;
                 if let Some(facts) = loops.pop() {
-                    found.extend(facts.suggestion());
+                    found.extend(facts.suggestion(stopped));
                 }
             }
             Item::Pipeline(pipeline) => {
                 if loops.is_empty()
                     && slept
                     && let Some(check) = pipeline.first().and_then(local_check)
+                    && !(stopped && check.is_process())
                 {
                     found.push(sleep_then_check(check));
                 }
+                stopped |= pipeline.iter().any(stops_process);
                 slept = sleeps(pipeline).is_some_and(|seconds| seconds >= MIN_SLEEP_S);
                 if let [command] = pipeline.as_slice()
                     && let Some(on) = sets_pipefail(command)
@@ -151,6 +161,21 @@ enum Check {
     Job,
 }
 
+impl Check {
+    fn is_process(self) -> bool {
+        matches!(self, Self::Process | Self::CommandLine)
+    }
+}
+
+/// Whether a command stops processes.
+fn stops_process(command: &Command) -> bool {
+    program(command).is_some_and(|(name, arguments)| match name {
+        "kill" => !arguments.iter().any(|word| word.text == "-0"),
+        "pkill" | "killall" | "systemctl" | "service" | "launchctl" => true,
+        _ => false,
+    })
+}
+
 /// Where in a loop the next command is.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -166,6 +191,10 @@ enum Part {
 struct LoopFacts {
     part: Part,
     sleeps: bool,
+    /// The variable of a `for` loop.
+    variable: Option<String>,
+    /// The body does something, so the loop retries rather than waits.
+    acts: bool,
     /// What the condition looks at.
     condition: Option<Check>,
     /// The condition depends on something else, for example a request to a server.
@@ -199,6 +228,11 @@ impl LoopFacts {
     }
 
     fn add_condition(&mut self, pipeline: &[Command]) {
+        if let Some((name, arguments)) = pipeline.first().and_then(program)
+            && name == "for"
+        {
+            self.variable = arguments.first().map(|word| word.text.clone());
+        }
         let neutral = |command: &Command| {
             program(command).is_some_and(|(name, arguments)| match name {
                 "for" | "sleep" | "true" | ":" | "echo" => true,
@@ -226,18 +260,33 @@ impl LoopFacts {
         if leaves && let Some(check) = self.before.or(self.tested) {
             see(&mut self.leaves, check);
         }
-        let check = looks_at(pipeline);
+        // Going through files, `for f in *.log; do grep x $f`, isn't waiting for one.
+        let uses_variable = self.variable.as_ref().is_some_and(|name| {
+            pipeline
+                .iter()
+                .flat_map(|command| &command.words)
+                .any(|word| {
+                    word.text.contains(&format!("${name}"))
+                        || word.text.contains(&format!("${{{name}"))
+                })
+        });
+        let check = looks_at(pipeline).filter(|_| !uses_variable);
+        self.acts |= check.is_none() && !pipeline.iter().all(is_passive);
         if self.part == Part::BodyIf {
             self.tested = check;
         }
         self.before = check.filter(|_| and_or);
     }
 
-    fn suggestion(&self) -> Option<Suggestion> {
-        if !self.sleeps || self.other {
+    /// `stopped` says whether the script has stopped a process.
+    fn suggestion(&self, stopped: bool) -> Option<Suggestion> {
+        if !self.sleeps || self.other || self.acts {
             return None;
         }
         let check = self.condition.or(self.leaves)?;
+        if stopped && check.is_process() {
+            return None;
+        }
         let why = match check {
             Check::CommandLine => {
                 "This loop waits for a process with `pgrep -f`, which also matches the shell running \
@@ -264,6 +313,19 @@ impl LoopFacts {
             why: why.to_owned(),
             instead: instead.to_owned(),
         })
+    }
+}
+
+/// Whether a command in a loop's body only looks, tells or counts.
+fn is_passive(command: &Command) -> bool {
+    let plain = command.words.iter().all(|word| word.nested.is_empty());
+    match program(command) {
+        // Only variables set, such as `i=$((i+1))`.
+        None => plain,
+        Some((name, _)) => {
+            local_check(command).is_some()
+                || (plain && (PASSIVE.contains(&name) || FILTERS.contains(&name)))
+        }
     }
 }
 
@@ -339,6 +401,16 @@ fn local_check(command: &Command) -> Option<Check> {
         .iter()
         .filter(|word| !word.text.starts_with('-'))
         .count();
+    // Locks, sockets and devices aren't the output of a command.
+    let special = arguments.iter().any(|word| {
+        let text = word.text.as_str();
+        [".lock", ".sock", ".socket"]
+            .iter()
+            .any(|end| text.ends_with(end))
+            || ["/dev/", "/proc/", "/sys/"]
+                .iter()
+                .any(|dir| text.starts_with(dir))
+    });
     match name {
         "pgrep"
             if arguments
@@ -349,10 +421,12 @@ fn local_check(command: &Command) -> Option<Check> {
         }
         "pgrep" | "pidof" | "ps" => Some(Check::Process),
         "kill" if has("-0") => Some(Check::Process),
-        "tail" | "head" | "cat" if operands >= 1 => Some(Check::File),
+        "tail" | "head" | "cat" if operands >= 1 && !special => Some(Check::File),
         // The first operand is the pattern; without a file they read their input.
-        "grep" | "egrep" | "fgrep" | "rg" if operands >= 2 => Some(Check::File),
-        "test" | "[" | "[[" if ["-f", "-e", "-s"].into_iter().any(has) => Some(Check::File),
+        "grep" | "egrep" | "fgrep" | "rg" if operands >= 2 && !special => Some(Check::File),
+        "test" | "[" | "[[" if !special && ["-f", "-e", "-s"].into_iter().any(has) => {
+            Some(Check::File)
+        }
         "ow" | "outwait"
             if arguments
                 .first()
@@ -373,11 +447,26 @@ fn is_short_flag(text: &str, flag: char) -> bool {
 /// A build, a test run or `ow wait` whose output goes through a filter.
 fn filtered(pipeline: &[Command]) -> Option<Suggestion> {
     let (first, rest) = pipeline.split_first()?;
-    let filter = rest
-        .iter()
-        .filter_map(program)
-        .map(|(name, _)| name)
-        .find(|name| FILTERS.contains(name))?;
+    // Anything else in the pipe, or a file written, has a purpose that the suggested command would miss.
+    let shows_only = |command: &Command| {
+        !command.redirected
+            && program(command).is_some_and(|(name, arguments)| {
+                FILTERS.contains(&name)
+                    // `awk '{print > "file"}'`
+                    && !(name == "awk" && arguments.iter().any(|word| word.text.contains('>')))
+            })
+    };
+    if !rest.iter().all(shows_only) {
+        return None;
+    }
+    let (filter, options) = program(rest.last()?)?;
+    // The exit code of `grep -q` is what the line is after.
+    if filter.ends_with("grep") || filter == "rg" {
+        let quiet = |word: &Word| is_short_flag(&word.text, 'q') || word.text == "--quiet";
+        if options.iter().any(quiet) {
+            return None;
+        }
+    }
     let why = |what: &str| {
         format!(
             "The pipe into `{filter}` hides the exit code of {what}: the shell reports `{filter}`'s \
@@ -477,10 +566,18 @@ fn is_build(name: &str, arguments: &[Word]) -> bool {
                 | "--collect-only"
                 | "--co"
                 | "--show-only"
+                | "--fixtures"
+                | "--markers"
                 | "-N"
         )
     }) || match name {
-        "make" | "gmake" | "gradle" | "gradlew" | "mvn" | "mvnw" | "tsc" => {
+        // Prints its rules or what it would do.
+        "make" | "gmake" => arguments.iter().any(|word| {
+            ['n', 'p', 'q', 'v']
+                .iter()
+                .any(|flag| is_short_flag(&word.text, *flag))
+        }),
+        "gradle" | "gradlew" | "mvn" | "mvnw" | "tsc" => {
             arguments.iter().any(|word| word.text == "-v")
         }
         "just" => arguments
@@ -638,7 +735,8 @@ mod tests {
             "while true; do if grep -q ok out.txt; then break; fi; sleep 3; done",
             "while true; do pgrep x && { sleep 2; continue; }; pgrep y || break; done",
             "while [ $i -lt 9 ]; do if [ -f done ]; then echo ok; exit 0; fi; sleep 1; done",
-            "until grep -q ok log || [ $i -gt 60 ]; do curl -s localhost; sleep 1; done",
+            "until grep -q ok log || [ $i -gt 60 ]; do i=$((i+1)); tail -1 log; sleep 1; done",
+            "for i in 1 2 3; do kill -0 $PID || break; echo $i; sleep 5; done",
             "bash -c 'until test -s out; do sleep 1; done'",
             "until ow status build --json | grep -q exited; do sleep 5; done",
         ] {
@@ -665,7 +763,7 @@ mod tests {
         for line in [
             "cargo test 2>&1 | tail -20",
             "cd app && RUST_LOG=x timeout 600 cargo nextest run | grep FAIL | head",
-            "make -j8 |& tee build.log",
+            "make -j8 |& tail",
             "out=$(npm run build 2>&1 | tail -5); echo \"$out\"",
             "uv run pytest -q | tail",
             "python3 -m pytest tests | tail",
@@ -729,7 +827,17 @@ mod tests {
             "make -f - <<'E' | tail\nall:\nE",
             "sh -c 'make -f - | tail' < ci.mk",
             "make 2>err.log | tail; cat err.log",
+            "make |& tee build.log",
+            "cargo test | tee log | tail",
+            "cargo test | tail > out.txt",
+            "make | awk '{print > \"f\"}'",
+            "ow wait build | tee out.txt",
+            // The rest of the pipe has a purpose.
+            "cargo build --message-format=json | jq .reason | head",
+            "cargo test | grep -q 'result: ok' && echo ok",
             // These start nothing slow.
+            "make -np | head",
+            "pytest --fixtures | head",
             "command -v make | grep -q /usr/bin",
             "make help | head",
             "make -v | head -1",
@@ -746,6 +854,17 @@ mod tests {
             "git log | head; grep 'cargo test | tail' README.md",
             "echo 'cargo test | tail'",
             "git commit -F - <<'EOF'\nuntil pgrep -f x; do sleep 1; done\nEOF",
+            // Stopping a process and waiting for that.
+            "kill $PID; while kill -0 $PID; do sleep 1; done",
+            "pkill server; sleep 5; pgrep server",
+            "while pgrep x; do pkill x; sleep 1; done",
+            // Retrying isn't waiting, and going through files isn't either.
+            "until grep -q ok out; do ./run.sh > out; sleep 5; done",
+            "until grep -q ok log; do curl -s localhost; sleep 1; done",
+            "for f in *.log; do grep -q x \"$f\" && break; sleep 1; done",
+            // Not the output of a command.
+            "while [ -f /tmp/x.lock ]; do sleep 1; done",
+            "until [ -e /tmp/x.sock ]; do sleep 1; done",
             // Remote things aren't jobs that `ow` could wait for, whatever else the loop shows.
             "until curl -fsS example.org; do tail -1 health.log; sleep 5; done",
             "until curl -fsS example.org || grep -q bad log; do sleep 5; done",
