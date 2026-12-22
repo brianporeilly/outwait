@@ -2,8 +2,8 @@
 
 ## Goal
 
-Review the updated PR on this branch and provide feedback, ideally as a comment on the PR.
-If that is unavailable, respond in chat and pause for human review.
+Review the updated [PR #26](https://github.com/brianporeilly/outwait/pull/26) and return the
+findings in this session and the harness pause summary for human review.
 
 ## Constraints
 
@@ -12,42 +12,76 @@ If that is unavailable, respond in chat and pause for human review.
 
 ## Done
 
-- First review covered all 16 changed files at `b4dd60a` against `origin/main` (`8af84dd`).
-- Confirmed [PR #26](https://github.com/brianporeilly/outwait/pull/26) now points to `f9e39c3`.
-  Reviewed the changes to `shell.rs`, `suggest.rs` and the CLI reference.
-- Verified fixes for direct input redirection, remote retries with diagnostics, paced file reads,
-  ordinary child flags, command lookups, multiline pipes, comments and explicit `set +o pipefail`.
-- Reproduced the following refusals (exit 2) with the updated `ow suggest --hook`.
-  - `suggest.rs:409-420` checks redirection only on the first command. Replacing the whole pipeline
-    in `cargo test | tail > summary.txt && cat summary.txt` drops the write. Preserve downstream
-    output or skip the replacement.
-  - `suggest.rs:210-215,279-283` treats `until cat request.json | curl -fsS --data-binary @- "$url"; do sleep 5; done`
-    as polling a file. The request decides when to stop. Check the whole condition.
-  - `suggest.rs:594` consumes the command after bare `--reap`, so `ow run --reap systemctl --wait start example | tail`
-    misattributes the child's flag. `--reap=5s` passes. Honor `require_equals` in `cmd/run.rs:52`.
-  - `shell.rs:125` and `suggest.rs:81-87` leak subshell options. In
-    `set -o pipefail; (set +o pipefail); cargo test | tail` the parent still has pipefail enabled.
-    The reverse misses a filtered build. Scope option changes to their shell.
-  - `suggest.rs:138` misses the expansion in `cargo test | tail; echo 'rc:'"${PIPESTATUS[0]}"`.
-    Check quoting at the expansion instead of the start of the word.
-  - Two earlier cases remain. `shell.rs:125` treats `sleep 10 & cat report.txt` as sequential.
-    `suggest.rs:612-615` reads `bash script.sh -c 'cargo test | tail'` as a script passed to Bash.
-    Reset the sleep on `&` and stop looking for shell options at the script operand.
-- Formatting, Clippy, diff whitespace checks and all 202 locked tests including doctests passed.
-- No implementation, tests or product documentation changed.
-- Re-reviewed PR #26 at f9e39c3. Most earlier examples are fixed. I recommend changes because the suggested replacement drops downstream file writes and the hook still refuses valid commands. All 202 tests, formatting, Clippy and whitespace checks passed. No authenticated GitHub commenting tool was available, so the review is in chat and the task record.
+- Reviewed all 16 files at `b4dd60a` against `origin/main` (`8af84dd`), then updates at `f9e39c3`.
+- Verified PR head `ee60342` and reviewed its changes to `suggest.rs` and the CLI reference.
+  Checked 36 shell lines through `ow suggest --hook`. Direct downstream redirection, `tee`, `jq`,
+  `grep -q`, simple retries, iterating over files, lock waits and waiting after `kill` now pass.
+- Remaining refusals (exit 2) at `ee60342`, with paths relative to `crates/outwait/src/`:
+  - `suggest.rs:451-459` treats all `sed` as display only. In
+    `cargo test | sed -n '/FAILED/w failures.txt' && cat failures.txt` the suggested replacement
+    drops the write. Skip scripts with writes or unknown side effects.
+  - `suggest.rs:247-249,273-274,341-345` lets a local first stage hide later actions. Both
+    `until cat request.json | curl -fsS --data-binary @- "$url"; do sleep 5; done` and the same
+    pipeline before `&& break` in a retry loop are called file polling. Check all stages.
+    `until test -f ack; do echo ping >> requests; sleep 5; done` also writes on every retry.
+    Check redirections before classifying a command as passive.
+  - `suggest.rs:464-466` allows `grep -q` but refuses the equivalent
+    `cargo test | grep --silent 'result: ok' && echo ok`. The replacement changes the predicate.
+  - `suggest.rs:691` consumes the next word after bare `--reap`, attributing the child's flag to
+    `ow` in `ow run --reap systemctl --wait start example | tail`. Honor `require_equals`.
+  - `shell.rs:125` loses subshell scope in `set -o pipefail; (set +o pipefail); cargo test | tail`
+    and treats `sleep 10 & cat report.txt` as sequential. Preserve shell boundaries.
+  - `suggest.rs:148,709-712` misses `cargo test | tail; echo 'rc:'"${PIPESTATUS[0]}"` and
+    scans beyond the script operand in `bash script.sh -c 'cargo test | tail'`.
+- Missed warning (exit 0) at `suggest.rs:89,170-177`. Even `systemctl status foo` suppresses
+  a later `while pgrep -f 'make test'; do sleep 5; done`. Limit suppression to stop operations.
+- Formatting, Clippy and diff whitespace passed. 200 tests passed, including all 110 CLI tests,
+  fixture tests and doctests. Two unchanged core tests failed in the parallel Cargo run,
+  `each_io_mode_connects_the_streams_as_documented` (no child
+  processes) and `supervises_a_command_to_its_exit` (unexpected lingering PID). No retries.
+- No product code, tests or product docs changed.
+- PR #26 — request changes before merge for lost file writes and false refusals of active retries. Reviewed a temporary export of the current PR. No GitHub comment posted.
+- Verified PR head `ee60342` and reviewed its changes to `suggest.rs` and the CLI reference.
+- Checked 36 shell lines through `ow suggest --hook`. Direct downstream redirection, `tee`, `jq`,
+- `grep -q`, simple retries, iterating over files, lock waits and waiting after `kill` now pass.
+- Remaining refusals (exit 2) at `ee60342`, with paths relative to `crates/outwait/src/`:
+- `suggest.rs:451-459` treats all `sed` as display only. In
+- `cargo test | sed -n '/FAILED/w failures.txt' && cat failures.txt` the suggested replacement
+- drops the write. Skip scripts with writes or unknown side effects.
+- `suggest.rs:247-249,273-274,341-345` lets a local first stage hide later actions. Both
+- `until cat request.json | curl -fsS --data-binary @- "$url"; do sleep 5; done` and the same
+- pipeline before `&& break` in a retry loop are called file polling. Check all stages.
+- `until test -f ack; do echo ping >> requests; sleep 5; done` also writes on every retry.
+- Check redirections before classifying a command as passive.
+- `suggest.rs:464-466` allows `grep -q` but refuses the equivalent
+- `cargo test | grep --silent 'result: ok' && echo ok`. The replacement changes the predicate.
+- `suggest.rs:691` consumes the next word after bare `--reap`, attributing the child's flag to
+- `ow` in `ow run --reap systemctl --wait start example | tail`. Honor `require_equals`.
+- `shell.rs:125` loses subshell scope in `set -o pipefail; (set +o pipefail); cargo test | tail`
+- and treats `sleep 10 & cat report.txt` as sequential. Preserve shell boundaries.
+- `suggest.rs:148,709-712` misses `cargo test | tail; echo 'rc:'"${PIPESTATUS[0]}"` and
+- scans beyond the script operand in `bash script.sh -c 'cargo test | tail'`.
+- Missed warning (exit 0) at `suggest.rs:89,170-177`. Even `systemctl status foo` suppresses
+- a later `while pgrep -f 'make test'; do sleep 5; done`. Limit suppression to stop operations.
+- Formatting, Clippy and diff whitespace passed. 200 tests passed, including all 110 CLI tests,
+- fixture tests and doctests. Two unchanged core tests failed in the parallel Cargo run,
+- `each_io_mode_connects_the_streams_as_documented` (no child
+- processes) and `supervises_a_command_to_its_exit` (unexpected lingering PID). No retries.
+- No product code, tests or product docs changed.
+- Used locked Cargo tests because nextest was unavailable. The two failures are consistent with inline supervisors sharing child processes under parallel Cargo testing. No evidence ties them to this PR.
 
 ## Decisions
 
-- Recommend changes before merge. ADR 0017 prioritizes avoiding incorrect refusals.
-- Tested a temporary export of the PR head because the harness branch still contains `b4dd60a`.
-- Used `cargo test --workspace --all-features --locked` because `just test` needs unavailable nextest.
-- Use chat and pause because no authenticated GitHub commenting tool is available.
+- Request changes for lost writes and active retries. ADR 0017 prioritizes avoiding false refusals.
+- Tested a temporary export of the PR head because the harness checkout has older code.
+- Used locked Cargo tests because nextest is unavailable. The core failures are consistent with
+  concurrent inline supervisors sharing child processes. No evidence ties them to this PR.
+- Return the review here and pause as requested. No PR comment was posted.
 
 ## Open questions
 
-Which remaining findings should the author address before merge?
+Which additional shell and option parsing cases should block merge?
 
 ## Next step
 
-Have the maintainer review the reproduced cases and decide which fixes to require before merge.
+Have the maintainer review the findings and select the fixes required before merge.
