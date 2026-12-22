@@ -294,6 +294,26 @@ pub enum JobState {
     Lost,
 }
 
+/// What became of the command of a [`JobState::Lost`] job, from [`JobDir::lost_command`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LostCommand {
+    /// It is still running, but nothing records its output.
+    Running {
+        /// Its process and those in its group or below it.
+        pids: Vec<u32>,
+    },
+    /// Neither it nor its process group is there any more. Processes that left the group
+    /// can't be found.
+    Gone,
+    /// These processes are in its process group, but it can't be confirmed that they belong to
+    /// the job.
+    Unknown {
+        /// The processes; empty if they couldn't be listed.
+        pids: Vec<u32>,
+    },
+}
+
 impl JobDir {
     /// Refers to an existing job directory; nothing is checked until it is read.
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -421,6 +441,36 @@ impl JobDir {
         }))
     }
 
+    /// For a [`JobState::Lost`] job, whose supervisor can't tell any more: whether its command is
+    /// still running.
+    ///
+    /// # Errors
+    ///
+    /// As [`JobDir::events`].
+    pub fn lost_command(&self) -> Result<LostCommand, JobError> {
+        let started = self.events()?.into_iter().find_map(|event| match event {
+            Event::Started { pid, identity, .. } => Some((pid, identity)),
+            _ => None,
+        });
+        let Some((command, recorded)) = started else {
+            return Ok(LostCommand::Gone);
+        };
+        let pids = match tree::members(command, None) {
+            Ok(pids) if pids.is_empty() => return Ok(LostCommand::Gone),
+            Ok(pids) => pids,
+            Err(error) => {
+                tracing::warn!(%error, "cannot list processes");
+                return Ok(LostCommand::Unknown { pids: Vec::new() });
+            }
+        };
+        Ok(judge(
+            pids,
+            recorded.as_deref(),
+            tree::identity(command).as_deref(),
+            tree::place().as_deref(),
+        ))
+    }
+
     /// Records a failure as the job's exit, unless an exit is already recorded.
     pub(crate) fn record_failure(
         &self,
@@ -444,6 +494,27 @@ fn check_version(path: &Path, version: u32) -> Result<(), JobError> {
             path: path.into(),
             version,
         })
+    }
+}
+
+/// Whether `pids`, found through the command's pid, are the job's: `recorded` is the command's
+/// identity from when it started, `current` that of the process with its pid now, and `place` where
+/// we are ([`tree::place`]).
+fn judge(
+    pids: Vec<u32>,
+    recorded: Option<&str>,
+    current: Option<&str>,
+    place: Option<&str>,
+) -> LostCommand {
+    match (recorded, current) {
+        (Some(recorded), Some(current)) if recorded == current => LostCommand::Running { pids },
+        // Its pid belongs to another process now, which can't happen while its group exists.
+        (Some(_), Some(_)) => LostCommand::Gone,
+        // The machine or the container has restarted since.
+        (Some(recorded), None) if place.is_some_and(|place| !recorded.starts_with(place)) => {
+            LostCommand::Gone
+        }
+        _ => LostCommand::Unknown { pids },
     }
 }
 

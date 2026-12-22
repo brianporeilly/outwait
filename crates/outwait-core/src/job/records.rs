@@ -229,6 +229,10 @@ pub enum Event {
         /// of [`IoMode::Hybrid`] if no terminal was available.
         #[serde(default)]
         io: Option<IoMode>,
+        /// Tells the command from a later process with the same id, if the system could say.
+        /// Opaque: only good for comparing.
+        #[serde(default)]
+        identity: Option<String>,
     },
     /// The supervisor couldn't write output to the log; output from here on is lost.
     LogError {

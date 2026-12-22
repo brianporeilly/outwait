@@ -27,6 +27,8 @@ ow ls --tag session-42 --state starting,running,draining --all --json
 
 If `jobs` is empty, nothing is running. Otherwise you can tell the agent which jobs are left, and let it
 wait for them or stop them. `draining` jobs have finished but left processes behind.
+Add `lost` to the states to see jobs whose supervisor died: `ow status ID --json` says in `lost.command`
+whether the command is still running.
 
 ## 3. Stop what is left
 
@@ -39,5 +41,6 @@ ow kill --tag session-42 --grace 5s --json
 This exits with 0 when everything is stopped or nothing was running. The logs stay: read them with
 `ow read`, and remove old ones with `ow gc`.
 
-Check `lost` in the reply as well. Those jobs' supervisors died, for example for lack of memory, and their
-processes may still be running; stop them one by one with `ow kill ID`.
+Check `lost` in the reply as well. Those jobs' supervisors died, for example for lack of memory, and it isn't
+certain that the processes found are theirs. Look at them with `ow status ID`, and stop them with
+`ow kill ID`.

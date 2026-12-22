@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use outwait_core::job::{ErrorInfo, Event, IoMode, JobDir, JobState, Lingering};
+use outwait_core::job::{ErrorInfo, Event, IoMode, JobDir, JobState, Lingering, LostCommand};
 use outwait_core::log::Stream;
 use outwait_core::view::{self, Line, Streams, Tail};
 use outwait_core::wait::{Fired, Outcome};
@@ -54,6 +54,9 @@ pub(crate) struct Report {
     killed: bool,
     error: Option<ErrorInfo>,
     lingering: Option<Lingering>,
+    /// Lost jobs only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lost: Option<Lost>,
     elapsed_s: Option<f64>,
     idle_s: Option<f64>,
     bytes: Counts,
@@ -69,6 +72,26 @@ pub(crate) struct Report {
     #[serde(skip)]
     tail_lines: Vec<Line>,
     warnings: Vec<String>,
+}
+
+/// What became of a lost job's command: [`LostCommand`] in JSON.
+#[derive(Debug, Serialize)]
+struct Lost {
+    command: &'static str,
+    pids: Vec<u32>,
+}
+
+impl From<LostCommand> for Lost {
+    fn from(command: LostCommand) -> Self {
+        let (command, pids) = match command {
+            LostCommand::Running { pids } => ("running", pids),
+            LostCommand::Gone => ("gone", Vec::new()),
+            LostCommand::Unknown { pids } => ("unknown", pids),
+            // `LostCommand` is non-exhaustive.
+            _ => ("unknown", Vec::new()),
+        };
+        Self { command, pids }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -245,6 +268,10 @@ impl Report {
             killed: exit.as_ref().is_some_and(|e| e.killed),
             error: exit.as_ref().and_then(|e| e.error.clone()),
             lingering: exit.as_ref().and_then(|e| e.lingering.clone()),
+            lost: match state {
+                JobState::Lost => Some(dir.lost_command()?.into()),
+                _ => None,
+            },
             elapsed_s,
             idle_s,
             bytes: Counts {
@@ -281,11 +308,27 @@ impl Report {
 
     fn compute_warnings(&self) -> Vec<String> {
         let mut warnings = Vec::new();
-        if self.state == "lost" {
+        if let Some(lost) = &self.lost {
+            let pids: Vec<String> = lost.pids.iter().map(u32::to_string).collect();
+            let pids = if pids.is_empty() {
+                String::new()
+            } else {
+                format!(" (pid {})", pids.join(", "))
+            };
+            let id = &self.id;
+            let command = match lost.command {
+                "running" => format!(
+                    "its command is still running{pids}, but its output is no longer recorded; \
+                     stop it with `ow kill {id}`"
+                ),
+                "gone" => "its command is gone too, and how it ended is unknown".to_owned(),
+                _ => format!(
+                    "processes that may be its command's are still running{pids}; `ow kill {id}` \
+                     stops them"
+                ),
+            };
             warnings.push(format!(
-                "the supervisor of {} died without recording an exit; its processes may still \
-                 be running: stop them with `ow kill {}`",
-                self.id, self.id
+                "the supervisor of {id} died without recording an exit; {command}"
             ));
         }
         if let Some(lingering) = self.lingering.as_ref().filter(|_| self.draining) {

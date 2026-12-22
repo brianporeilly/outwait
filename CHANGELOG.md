@@ -16,11 +16,16 @@ All notable changes to this project are documented here. The format follows
   `meta.json` have a new `tags` field.
 - `--tail all` for `wait` and `run --wait`: with `--timeout`, a quick command returns its output in full,
   and a slow one returns a job id and goes on.
+- A lost job's report says in `lost` whether its command is still running.
 
 ### Changed
 
 - The output in a wait's report is limited to 16 KiB by default, also over MCP. `--max-bytes` changes the
   limit, and the new `tail_truncated` field says when lines were left out.
+
+### Fixed
+
+- `ow kill` on a lost job no longer signals another process that has got the command's process id since.
 
 ## [0.1.0] - 2026-12-22
 

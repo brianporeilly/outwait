@@ -536,7 +536,8 @@ fn wait_reports_a_lost_job_with_125() {
     let pid = rustix::process::Pid::from_raw(i32::try_from(supervisor).unwrap()).unwrap();
     rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
     let status = state.status_until(&id, |s| s["state"] == "lost");
-    assert!(status["warnings"][0].as_str().unwrap().contains("ow kill"));
+    let warning = status["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("died without recording"), "{warning}");
     let (reply, code) = state.json(&["wait", &id]);
     assert_eq!(code, 125);
     assert_eq!(reply["fired"], "lost");
@@ -1351,32 +1352,85 @@ fn kill_by_tag() {
         .code(125);
 }
 
-/// A lost job can only be found by a process id that may have been reused, so it is named, not
-/// stopped.
-#[test]
-fn kill_by_tag_leaves_lost_jobs_alone() {
-    let state = State::new();
-    let id = state.run("l", &["--tag", "burst"], &["sleep:60000"]);
-    let supervisor = state
-        .dir(&id)
-        .events()
-        .unwrap()
-        .into_iter()
-        .find_map(|event| match event {
-            job::Event::Started { supervisor_pid, .. } => Some(supervisor_pid),
-            _ => None,
-        })
-        .unwrap();
-    let supervisor = rustix::process::Pid::from_raw(i32::try_from(supervisor).unwrap()).unwrap();
-    rustix::process::kill_process(supervisor, rustix::process::Signal::KILL).unwrap();
-    state.status_until(&id, |s| s["state"] == "lost");
+/// Kills the job's supervisor and waits until the job is lost; returns the command's pid.
+fn lose_supervisor(state: &State, id: &str) -> u32 {
+    let (command, supervisor) = state.dir(id).pids().expect("readable").expect("started");
+    let pid =
+        rustix::process::Pid::from_raw(i32::try_from(supervisor).expect("works")).expect("works");
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("works");
+    state.status_until(id, |s| s["state"] == "lost");
+    command
+}
 
+/// Without a supervisor, a job's command is still recognized by when it started.
+#[test]
+fn lost_jobs_report_whether_the_command_still_runs() {
+    let state = State::new();
+    let tag = ["--io", "pipes", "--tag", "burst"];
+    let id = state.run("l", &tag, &["sleep:60000"]);
+    let command = lose_supervisor(&state, &id);
+    let (status, _) = state.json(&["status", &id]);
+    assert_eq!(
+        status["lost"],
+        serde_json::json!({ "command": "running", "pids": [command] })
+    );
+    let warning = status["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("is still running (pid "), "{warning}");
+
+    let (reply, code) = state.json(&["kill", "--tag", "burst"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["jobs"][0]["signalled"], serde_json::json!([command]));
+    assert_eq!(reply["lost"], serde_json::json!([]));
+
+    let (status, _) = state.json(&["status", &id]);
+    assert_eq!(
+        status["lost"],
+        serde_json::json!({ "command": "gone", "pids": [] })
+    );
+    let warning = status["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("gone too"), "{warning}");
+}
+
+/// Rewrites the identity recorded for the job's command, or removes it.
+fn set_identity(state: &State, id: &str, identity: Option<&str>) {
+    let path = state.dir(id).file(job::files::EVENTS);
+    let text = std::fs::read_to_string(&path).expect("works");
+    let mut started: Value =
+        serde_json::from_str(text.lines().next().expect("works")).expect("works");
+    assert_eq!(started["event"], "started");
+    assert!(started["identity"].is_string(), "{started}");
+    started["identity"] = identity.into();
+    std::fs::write(&path, format!("{started}\n")).expect("works");
+}
+
+/// Nothing that merely has a lost job's process id is stopped; in doubt, only for a single job.
+#[test]
+fn kill_spares_processes_that_are_not_the_lost_jobs() {
+    let state = State::new();
+    let tag = ["--io", "pipes", "--tag", "burst"];
+    let id = state.run("l", &tag, &["sleep:60000"]);
+    let command = lose_supervisor(&state, &id);
+
+    set_identity(&state, &id, Some("another process"));
+    assert_eq!(state.json(&["status", &id]).0["lost"]["command"], "gone");
+    let (reply, _) = state.json(&["kill", &id]);
+    assert_eq!(reply["signalled"], serde_json::json!([]));
+    let (reply, _) = state.json(&["kill", "--tag", "burst"]);
+    assert_eq!(reply["jobs"], serde_json::json!([]));
+
+    // Jobs from before identities were recorded.
+    set_identity(&state, &id, None);
+    let (status, _) = state.json(&["status", &id]);
+    assert_eq!(
+        status["lost"],
+        serde_json::json!({ "command": "unknown", "pids": [command] })
+    );
     let (reply, code) = state.json(&["kill", "--tag", "burst"]);
     assert_eq!(code, 0);
     assert_eq!(reply["jobs"], serde_json::json!([]));
     assert_eq!(reply["lost"], serde_json::json!([id]));
     let (reply, _) = state.json(&["kill", &id]);
-    assert_eq!(reply["signalled"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["signalled"], serde_json::json!([command]));
 }
 
 // ---- the size of a wait's report ----

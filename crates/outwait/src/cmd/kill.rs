@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use clap::Args;
-use outwait_core::job::{self, JobDir, JobState, KillOptions, Signal};
+use outwait_core::job::{self, JobDir, JobState, KillOptions, LostCommand, Signal};
 use serde::Serialize;
 
 use crate::units::parse_duration;
@@ -60,7 +60,7 @@ struct TagReply {
     jobs: Vec<Stopped>,
     /// Jobs that couldn't be stopped because of an error.
     failed: Vec<FailedJob>,
-    /// Lost jobs, left alone: see [`stop_tagged`].
+    /// Lost jobs with processes that may not be theirs, left alone: see [`stop_tagged`].
     lost: Vec<String>,
 }
 
@@ -90,8 +90,9 @@ fn stop_processes(dir: &JobDir, options: &KillOptions) -> Result<Stopped, Failur
 /// Stops the jobs tagged `tag` side by side, so one that takes the whole grace period doesn't hold
 /// up the others.
 ///
-/// Lost jobs are only named. With their supervisor gone they can be found by process id alone,
-/// which another process may have by now: a risk to take for one job, not for a whole list.
+/// Lost jobs are only named if it can't be confirmed that the processes found are theirs, because
+/// another job or program may have their process ids by now: a risk to take for one job, not for a
+/// whole list.
 fn stop_tagged(tag: String, options: &KillOptions) -> Result<TagReply, Failure> {
     let mut reply = TagReply {
         v: 1,
@@ -108,7 +109,9 @@ fn stop_tagged(tag: String, options: &KillOptions) -> Result<TagReply, Failure> 
             continue;
         }
         match dir.state() {
-            Ok(JobState::Lost) => reply.lost.push(meta.id),
+            Ok(JobState::Lost) if matches!(dir.lost_command(), Ok(LostCommand::Unknown { .. })) => {
+                reply.lost.push(meta.id);
+            }
             // `kill` returns at once if the job is over.
             _ => running.push((meta.id, dir)),
         }
@@ -189,7 +192,8 @@ fn print_tagged(out: &mut impl Write, reply: &TagReply) -> io::Result<()> {
     for id in &reply.lost {
         writeln!(
             io::stderr(),
-            "warning: {id} lost its supervisor, so it was left alone; stop it with `ow kill {id}`"
+            "warning: {id} lost its supervisor, and the processes found may not be its own, so they \
+             were left alone; `ow kill {id}` stops them"
         )?;
     }
     Ok(())

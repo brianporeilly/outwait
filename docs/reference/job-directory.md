@@ -88,7 +88,7 @@ One object per line, appended with a single write each. A reader that finds a la
 a newline is reading while it is written and should read it again later.
 
 ```json
-{"v":1,"event":"started","unix_ms":1766340000012,"pid":41235,"supervisor_pid":41230,"io":"hybrid"}
+{"v":1,"event":"started","unix_ms":1766340000012,"pid":41235,"supervisor_pid":41230,"io":"hybrid","identity":"5a1f0c3e-…/pid:[4026531836]/8123377"}
 {"v":1,"event":"exited","unix_ms":1766340312400,"exit_code":0,"signal":null,"error":null,"lingering":{"pids":[41301],"output_open":false},"killed":false}
 {"v":1,"event":"reaped","unix_ms":1766340317400,"signal":15,"pids":[41301]}
 {"v":1,"event":"drained","unix_ms":1766340317420}
@@ -96,7 +96,7 @@ a newline is reading while it is written and should read it again later.
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `started` | `unix_ms`, `pid`, `supervisor_pid`, `io` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment. `io` is how the streams really are connected: as in `meta.json`, or `pipes` if `hybrid` got no terminal |
+| `started` | `unix_ms`, `pid`, `supervisor_pid`, `io`, `identity` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment. `io` is how the streams really are connected: as in `meta.json`, or `pipes` if `hybrid` got no terminal. `identity` tells the command from a later process with the same id ([lost jobs](#lost-jobs)); null or absent if it isn't known |
 | `log_error` | `unix_ms`, `error` | writing the output log failed; output after this is lost. Written once |
 | `exited` | `unix_ms`, `exit_code`, `signal`, `error`, `lingering`, `killed` | the command ended; same values as `exit.json` |
 | `reaped` | `unix_ms`, `signal`, `pids` | with `--reap`, the supervisor sent `signal` to the processes the command left behind |
@@ -172,6 +172,22 @@ The lock is a whole-file `flock` (exclusive for the supervisor). Readers test it
 non-blocking shared lock and release it at once. The supervisor locks a `lock.tmp` file and then
 renames it to `lock`, so `lock` never exists unlocked while the supervisor is alive.
 
+### Lost jobs
+
+A lost job's supervisor can't say whether the command still runs, and its process id may belong to
+another process by now. `identity` in the `started` event settles that. It is an opaque string to compare
+with the current process's: on Linux the boot id, the process id namespace and the start time in clock
+ticks; on macOS the start time as `ps` prints it.
+
+| Command | When |
+| --- | --- |
+| `running` | the process with its id has the same `identity` |
+| `gone` | no process has its id or its process group, or the one that has its id is another; or, on Linux, the machine or container has restarted |
+| `unknown` | processes are in its process group, but the command itself is gone or its `identity` wasn't recorded |
+
+Processes that left the command's process group can't be found once the supervisor is gone, unless the
+command is still running and they descend from it.
+
 ## Stopping a job
 
 `outwait kill` (`outwait_core::job::kill`) stops every process of the job, whether the command is
@@ -187,7 +203,8 @@ running or the job is draining:
    left, `drained`), so the next reader sees the result.
 
 A job that is `exited` and not draining has nothing left to stop. For a `lost` job only the
-process group can be found, since the supervisor's inherited processes are unknown.
+process group and its descendants can be found, and nothing is signalled if its command is
+[`gone`](#lost-jobs).
 
 ## Starting a job
 
