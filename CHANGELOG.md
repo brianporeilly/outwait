@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ow suggest LINE` says whether a shell line should use `ow` instead, why and how: for wait loops, sleeping
+  before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it refuses such lines as
+  an agent's pre-tool-use hook.
+
 ## [0.2.0] - 2026-12-22
 
 For agents and the harnesses that run them: MCP tools, tags to clean up after a session, and a way to

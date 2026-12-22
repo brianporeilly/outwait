@@ -413,6 +413,7 @@ dependencies = [
  "insta",
  "outwait-core",
  "outwait-testbin",
+ "proptest",
  "regex",
  "rustix",
  "serde",

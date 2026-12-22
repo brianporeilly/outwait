@@ -1,0 +1,91 @@
+//! `outwait suggest`.
+
+use std::io::{self, Read, Write};
+
+use clap::Args;
+use serde::{Deserialize, Serialize};
+
+use crate::Failure;
+use crate::exit;
+use crate::suggest::{Suggestion, suggest};
+
+/// Say whether a shell line should use `ow` instead, why, and how.
+///
+/// Flags loops that wait for a local process or file, sleeping before a look at one, and builds,
+/// tests and `ow wait` piped into a filter, which hides their exit code. Nothing is run. Exits
+/// with 0 if there is nothing to suggest, and 1 if there is.
+#[derive(Debug, Args)]
+pub(crate) struct SuggestArgs {
+    /// The shell line, as one argument.
+    #[arg(
+        value_name = "LINE",
+        required_unless_present = "hook",
+        allow_hyphen_values = true
+    )]
+    line: Option<String>,
+    /// Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and
+    /// refuse with the reason on stderr and exit code 2.
+    #[arg(long, conflicts_with_all = ["line", "json"])]
+    hook: bool,
+    /// Print one JSON object.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct Reply {
+    v: u32,
+    suggestions: Vec<Suggestion>,
+}
+
+/// The part of a hook's input that matters here.
+#[derive(Debug, Deserialize)]
+struct HookInput {
+    tool_input: ToolInput,
+}
+
+#[derive(Debug, Deserialize)]
+struct ToolInput {
+    command: Option<String>,
+}
+
+pub(crate) fn run(args: SuggestArgs) -> Result<u8, Failure> {
+    let Some(line) = args.line else {
+        return hook();
+    };
+    let suggestions = suggest(&line);
+    let code = if suggestions.is_empty() {
+        exit::SUCCESS
+    } else {
+        exit::SUGGESTED
+    };
+    let mut out = io::stdout().lock();
+    if args.json {
+        serde_json::to_writer(&mut out, &Reply { v: 1, suggestions })?;
+        writeln!(out)?;
+    } else {
+        print(&mut out, &suggestions)?;
+    }
+    Ok(code)
+}
+
+fn print(out: &mut impl Write, suggestions: &[Suggestion]) -> io::Result<()> {
+    for suggestion in suggestions {
+        writeln!(out, "{}\nInstead: {}.", suggestion.why, suggestion.instead)?;
+    }
+    Ok(())
+}
+
+/// Input it can't read is an error that doesn't refuse the call: a hook that breaks mustn't stop the
+/// agent.
+fn hook() -> Result<u8, Failure> {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input)?;
+    let input: HookInput = serde_json::from_str(&input)?;
+    let suggestions = suggest(&input.tool_input.command.unwrap_or_default());
+    if suggestions.is_empty() {
+        return Ok(exit::SUCCESS);
+    }
+    print(&mut io::stderr().lock(), &suggestions)?;
+    Ok(exit::HOOK_REFUSES)
+}

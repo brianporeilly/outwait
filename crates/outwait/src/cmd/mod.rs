@@ -6,6 +6,7 @@ pub(crate) mod ls;
 pub(crate) mod read;
 pub(crate) mod run;
 pub(crate) mod status;
+pub(crate) mod suggest;
 pub(crate) mod wait;
 pub(crate) mod watch;
 
