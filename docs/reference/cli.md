@@ -21,6 +21,7 @@ ow watch  ID [--grep REGEX] [--stream out|err|both] [--since CURSOR] [--timeout 
 ow kill   ID [--signal TERM|INT|HUP|KILL] [--grace DURATION] [--json]
 ow ls     [--here] [--name NAME] [--state STATE,…] [--limit N | --all] [--json]
 ow gc     [--older-than DURATION] [--keep N] [--dry-run] [--json]
+ow mcp
 ```
 
 Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
@@ -42,7 +43,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
 - **Errors** print `outwait: MESSAGE` on stderr, or with `--json` an object on stdout:
   `{"v":1,"id":"…","error":{"code":"…","message":"…"}}` (`id` only when the job is known).
   Codes are stable, for example `job_not_found`, `invalid_name`, `spawn_failed`,
-  `process_list_failed`, `io`.
+  `process_list_failed`, `io`, and `invalid_arguments` from the [MCP tools](mcp.md).
 - **Warnings** (human mode) go to stderr as `warning: …`; with `--json` they are in `"warnings"` where the reply
   has that field.
 
@@ -425,6 +426,11 @@ Human output: `removed ID (SIZE)` for each job, oldest first, then
 
 A job it couldn't read or remove is kept, named in `warnings`, and makes `gc` exit with 125
 after it has done the rest.
+
+## `ow mcp`
+
+Serves the commands to an agent as MCP tools, on stdin and stdout, until stdin closes. An MCP client
+starts it; see the [MCP server reference](mcp.md).
 
 ## Job report
 

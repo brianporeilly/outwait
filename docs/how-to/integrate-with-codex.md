@@ -3,6 +3,8 @@
 Teach the Codex CLI to run long commands through outwait, so its shell calls return quickly and
 the output of builds, test suites and servers is kept.
 
+To give it tools instead of shell commands, [connect it over MCP](connect-over-mcp.md).
+
 ## 1. Install `ow`
 
 [Install outwait](install.md). Make sure the directory it's in is on the `PATH` Codex's shell sees.

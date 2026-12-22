@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, ValueEnum};
-use outwait_core::job::{self, ColorEnv, IoMode, JobError, JobSpec};
+use outwait_core::job::{self, ColorEnv, IoMode, JobDir, JobError, JobSpec};
 use outwait_core::log::WriterOptions;
+use serde::Serialize;
 
 use super::wait::{WaitOptions, wait_and_report};
 use crate::Failure;
@@ -119,8 +120,40 @@ fn segment_size(max_log: u64) -> u64 {
     (max_log / 16).clamp(64 << 10, 64 << 20)
 }
 
-pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
+/// The JSON reply when `run` doesn't wait.
+#[derive(Debug, Serialize)]
+pub(crate) struct Reply {
+    v: u32,
+    id: String,
+    pid: u32,
+    state: &'static str,
+    dir: PathBuf,
+}
+
+/// Starts a job. If its command can't be started, the job records that; when `waits`, that isn't
+/// an error (and there is no reply), because the wait reports it like any other exit.
+pub(crate) fn start(spec: &JobSpec, waits: bool) -> Result<(JobDir, Option<Reply>), Failure> {
     let state = job::state_dir()?;
+    match job::start(&state, spec, &std::env::current_exe()?) {
+        Ok(started) => {
+            // Reaps the supervisor when the job ends, for a caller that lives on (`outwait mcp`).
+            let mut supervisor = started.supervisor;
+            std::thread::spawn(move || supervisor.wait());
+            let reply = Reply {
+                v: 1,
+                id: started.id,
+                pid: started.pid,
+                state: "running",
+                dir: started.dir.path().to_owned(),
+            };
+            Ok((started.dir, Some(reply)))
+        }
+        Err(JobError::Spawn { id, .. }) if waits => Ok((job::find(&state, &id)?, None)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
     let cwd = match args.cwd {
         Some(cwd) => cwd,
         None => std::env::current_dir()?,
@@ -138,45 +171,22 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
         };
     }
     let waits = args.wait || args.wait_options.has_condition();
-    let program = std::env::current_exe()?;
-    let started = match job::start(&state, &spec, &program) {
-        Ok(started) => started,
-        // The job exists and records the failure; `--wait` reports it like any other exit.
-        Err(JobError::Spawn { id, .. }) if waits => {
-            let dir = job::find(&state, &id)?;
-            return wait_and_report(&dir, &args.wait_options, 0, args.json);
-        }
-        Err(error) => return Err(error.into()),
+    let (dir, reply) = start(&spec, waits)?;
+    let reply = match reply {
+        Some(reply) if !waits => reply,
+        _ => return wait_and_report(&dir, &args.wait_options, 0, args.json),
     };
-    if waits {
-        return wait_and_report(&started.dir, &args.wait_options, 0, args.json);
-    }
     let mut out = std::io::stdout().lock();
     if args.json {
-        #[derive(serde::Serialize)]
-        struct Reply<'a> {
-            v: u32,
-            id: &'a str,
-            pid: u32,
-            state: &'static str,
-            dir: &'a std::path::Path,
-        }
-        let reply = Reply {
-            v: 1,
-            id: &started.id,
-            pid: started.pid,
-            state: "running",
-            dir: started.dir.path(),
-        };
         serde_json::to_writer(&mut out, &reply)?;
         writeln!(out)?;
     } else {
-        writeln!(out, "{}", started.id)?;
+        writeln!(out, "{}", reply.id)?;
         writeln!(
             std::io::stderr(),
             "started {id} (pid {pid}); `ow wait {id}` waits for it, `ow read {id}` shows its output",
-            id = started.id,
-            pid = started.pid
+            id = reply.id,
+            pid = reply.pid
         )?;
     }
     Ok(crate::exit::SUCCESS)

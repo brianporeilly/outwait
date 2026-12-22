@@ -4,7 +4,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use clap::Args;
-use outwait_core::job::{self, KillOptions, Signal};
+use outwait_core::job::{self, JobDir, KillOptions, Signal};
 use serde::Serialize;
 
 use crate::Failure;
@@ -30,30 +30,35 @@ pub(crate) struct KillArgs {
 }
 
 #[derive(Debug, Serialize)]
-struct Reply<'a> {
+pub(crate) struct Reply {
     v: u32,
-    id: &'a str,
+    id: String,
     signal: &'static str,
-    signalled: &'a [u32],
-    escalated: &'a [u32],
-    remaining: &'a [u32],
+    signalled: Vec<u32>,
+    escalated: Vec<u32>,
+    remaining: Vec<u32>,
+}
+
+/// Stops the job's processes.
+pub(crate) fn stop(dir: &JobDir, signal: Signal, grace: Duration) -> Result<Reply, Failure> {
+    let report = job::kill(dir, &KillOptions::new(signal, grace))?;
+    Ok(Reply {
+        v: 1,
+        id: dir.meta()?.id,
+        signal: signal.name(),
+        signalled: report.signalled,
+        escalated: report.escalated,
+        remaining: report.remaining,
+    })
 }
 
 pub(crate) fn kill(args: &KillArgs) -> Result<u8, Failure> {
     let dir = super::find(&args.id)?;
-    let id = dir.meta()?.id;
-    let report = job::kill(&dir, &KillOptions::new(args.signal, args.grace))?;
+    let report = stop(&dir, args.signal, args.grace)?;
+    let id = &report.id;
     let mut out = std::io::stdout().lock();
     if args.json {
-        let reply = Reply {
-            v: 1,
-            id: &id,
-            signal: args.signal.name(),
-            signalled: &report.signalled,
-            escalated: &report.escalated,
-            remaining: &report.remaining,
-        };
-        serde_json::to_writer(&mut out, &reply)?;
+        serde_json::to_writer(&mut out, &report)?;
         writeln!(out)?;
     } else if report.signalled.is_empty() {
         writeln!(out, "{id}: nothing to stop")?;

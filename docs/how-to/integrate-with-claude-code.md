@@ -3,6 +3,8 @@
 Teach Claude Code to run long commands through outwait, so builds, test suites and servers keep
 their output, don't block the conversation, and can be stopped cleanly.
 
+To give it tools instead of shell commands, [connect it over MCP](connect-over-mcp.md).
+
 ## 1. Install `ow`
 
 [Install outwait](install.md), then check that Claude Code's shell finds it: `ow --version`.

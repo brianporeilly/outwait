@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ow mcp` serves outwait's commands as MCP tools (`run`, `wait`, `read`, `status`, `list`, `kill`),
+  for agents that use tools rather than a shell. It speaks MCP 2026-07-28 and the older versions
+  that open with `initialize`.
+
 ## [0.1.0] - 2026-12-22
 
 First release: run long commands in the background, and read, search, wait on and stop them from a

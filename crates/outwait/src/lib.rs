@@ -5,6 +5,7 @@
 
 mod cmd;
 mod display;
+mod mcp;
 mod report;
 mod units;
 
@@ -71,6 +72,8 @@ enum Command {
     Kill(KillArgs),
     Ls(LsArgs),
     Gc(GcArgs),
+    /// Serve these commands to an agent as MCP tools, on stdin and stdout.
+    Mcp,
     /// Supervise a job directory. Internal: `outwait run` starts this; don't run it yourself.
     #[command(name = "__supervise", hide = true)]
     Supervise {
@@ -144,31 +147,47 @@ impl From<serde_json::Error> for Failure {
     }
 }
 
+/// The JSON form of a [`Failure`].
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct ErrorReply {
+    v: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    error: ErrorBody,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    message: String,
+}
+
 impl Failure {
+    /// Arguments that can't be used (the CLI's own parser reports its usage errors itself).
+    fn invalid_arguments(message: impl Into<String>) -> Self {
+        Self {
+            code: "invalid_arguments",
+            message: message.into(),
+            exit: exit::FAILURE,
+            id: None,
+        }
+    }
+
+    fn into_reply(self) -> ErrorReply {
+        ErrorReply {
+            v: 1,
+            id: self.id,
+            error: ErrorBody {
+                code: self.code,
+                message: self.message,
+            },
+        }
+    }
+
     /// The human message on stderr, or the JSON error object on stdout.
-    fn print(&self, json: bool) {
+    fn print(self, json: bool) {
         if json {
-            #[derive(serde::Serialize)]
-            struct Reply<'a> {
-                v: u32,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                id: Option<&'a str>,
-                error: Error<'a>,
-            }
-            #[derive(serde::Serialize)]
-            struct Error<'a> {
-                code: &'a str,
-                message: &'a str,
-            }
-            let reply = Reply {
-                v: 1,
-                id: self.id.as_deref(),
-                error: Error {
-                    code: self.code,
-                    message: &self.message,
-                },
-            };
-            if let Ok(line) = serde_json::to_string(&reply) {
+            if let Ok(line) = serde_json::to_string(&self.into_reply()) {
                 let _ = writeln!(io::stdout(), "{line}");
             }
         } else {
@@ -206,12 +225,14 @@ pub fn main() -> ExitCode {
         Some(Command::Kill(args)) => (args.json, cmd::kill::kill(&args)),
         Some(Command::Ls(args)) => (args.json, cmd::ls::ls(&args)),
         Some(Command::Gc(args)) => (args.json, cmd::gc::gc(&args)),
+        Some(Command::Mcp) => (false, Ok(mcp::serve())),
     };
     match result {
         Ok(code) => ExitCode::from(code),
         Err(failure) => {
+            let exit = failure.exit;
             failure.print(json);
-            ExitCode::from(failure.exit)
+            ExitCode::from(exit)
         }
     }
 }

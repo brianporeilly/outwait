@@ -33,7 +33,7 @@ gh attestation verify "outwait-$target.tar.gz" --repo brianporeilly/outwait
 
 ## From source
 
-With a [Rust toolchain](https://rustup.rs/):
+With [Rust](https://rustup.rs/) 1.98 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/brianporeilly/outwait --tag v0.1.0 outwait
