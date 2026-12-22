@@ -51,3 +51,4 @@ All notable changes to this project are documented here. The format follows
   don't hold back output, and keeps stderr on a pipe (ADR 0014). Reports have an `io` field.
 - `ow read --grep` searches a job's output, with context lines (`-C`, `-B`, `-A`); `--head` and
   `--tail` then count matches.
+- `ow run --color-env off|force` asks the command for no color, or for color even on a pipe.

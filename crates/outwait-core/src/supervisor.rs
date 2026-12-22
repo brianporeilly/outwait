@@ -274,6 +274,11 @@ fn spawn(meta: &Meta) -> Result<Spawned, String> {
     if terminal.is_some() {
         command.envs(TERMINAL_ENV);
     }
+    let (set, remove) = meta.color_env.variables();
+    for name in remove {
+        command.env_remove(name);
+    }
+    command.envs(set.iter().copied());
     command.envs(&meta.env).stdout(slave()?);
     // Either way it leads its own process group, so the whole tree can be signalled at once.
     if io == IoMode::Pty {

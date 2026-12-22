@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, ValueEnum};
-use outwait_core::job::{self, IoMode, JobError, JobSpec};
+use outwait_core::job::{self, ColorEnv, IoMode, JobError, JobSpec};
 use outwait_core::log::WriterOptions;
 
 use super::wait::{WaitOptions, wait_and_report};
@@ -35,6 +35,10 @@ pub(crate) struct RunArgs {
     /// `pty` one terminal for everything, `pipes` no terminal.
     #[arg(long, value_enum, default_value_t = IoArg::Hybrid, value_name = "MODE")]
     io: IoArg,
+    /// Ask the command for no color (`off`) or for color everywhere (`force`), through its
+    /// environment.
+    #[arg(long, value_enum, default_value_t = ColorEnvArg::Default, value_name = "WHEN")]
+    color_env: ColorEnvArg,
     /// Stop processes the command leaves behind, GRACE after it exits (default 5s).
     #[arg(
         long,
@@ -85,6 +89,24 @@ impl From<IoArg> for IoMode {
     }
 }
 
+/// `--color-env`, see [`ColorEnv`].
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ColorEnvArg {
+    Default,
+    Off,
+    Force,
+}
+
+impl From<ColorEnvArg> for ColorEnv {
+    fn from(arg: ColorEnvArg) -> Self {
+        match arg {
+            ColorEnvArg::Default => Self::Default,
+            ColorEnvArg::Off => Self::Off,
+            ColorEnvArg::Force => Self::Force,
+        }
+    }
+}
+
 fn parse_env(text: &str) -> Result<(OsString, OsString), String> {
     match text.split_once('=') {
         Some((key, value)) if !key.is_empty() => Ok((key.into(), value.into())),
@@ -108,6 +130,7 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
     spec.env = args.env;
     spec.reap = args.reap;
     spec.io = args.io.into();
+    spec.color_env = args.color_env.into();
     if let Some(max_log) = args.max_log {
         spec.log = WriterOptions {
             segment_size: segment_size(max_log),

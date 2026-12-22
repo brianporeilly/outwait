@@ -60,7 +60,7 @@ ignored: adding a field doesn't change `"v"`.
 ### `meta.json`
 
 ```json
-{"v":1,"id":"build-1","name":"build","argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000}
+{"v":1,"id":"build-1","name":"build","argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
 ```
 
 | Field | Type | Meaning |
@@ -76,6 +76,7 @@ ignored: adding a field doesn't change `"v"`.
 | `max_log` | integer | log size cap in bytes |
 | `created_unix_ms` | integer | creation time, milliseconds since the Unix epoch |
 | `reap_after_ms` | integer or null | with `--reap`: stop leftover processes this long after the command exits; null (or absent) reports them without stopping them |
+| `color_env` | string | whether the command's environment asks for color: `default` (or absent), `off` or `force`; see [`--color-env`](cli.md#color) |
 
 Arguments, the working directory and variables must be valid UTF-8 for now; anything else fails
 with `not_utf8`.

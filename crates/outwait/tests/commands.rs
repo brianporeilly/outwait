@@ -1027,6 +1027,60 @@ fn stdout_is_a_terminal_unless_pipes_are_asked_for() {
 }
 
 #[test]
+fn color_env_sets_and_removes_variables() {
+    const NAMES: [&str; 6] = [
+        "NO_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "FORCE_COLOR",
+        "CARGO_TERM_COLOR",
+        "TERM",
+    ];
+    let state = State::new();
+    let values = |args: &[&str]| {
+        let output = state
+            .ow()
+            // What the caller has set, for and against.
+            .envs(NAMES.map(|name| (name, "inherited")))
+            .args(["run", "--name", "color", "--wait", "--json"])
+            .args(args)
+            .arg("--")
+            .arg(outwait_testbin::path())
+            .args(NAMES.map(|name| format!("env:{name}")))
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        reply["tail"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let same = "inherited";
+    assert_eq!(values(&["--io", "pipes"]), [same; 6]);
+    assert_eq!(
+        values(&[]),
+        [same, same, same, same, same, "xterm-256color"]
+    );
+    assert_eq!(
+        values(&["--color-env", "off"]),
+        ["1", "0", "", "", "never", "dumb"]
+    );
+    assert_eq!(
+        values(&["--color-env", "force", "--io", "pipes"]),
+        ["", "1", "1", "1", "always", "xterm-256color"]
+    );
+    // `--env` wins.
+    assert_eq!(
+        values(&["--color-env", "off", "--env", "TERM=xterm"])
+            .last()
+            .unwrap(),
+        "xterm"
+    );
+}
+
+#[test]
 fn a_prompt_in_a_pty_job_stalls_and_can_be_killed() {
     let state = State::new();
     let id = state.run(
