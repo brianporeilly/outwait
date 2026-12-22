@@ -98,7 +98,7 @@ a newline is reading while it is written and should read it again later.
 | --- | --- | --- |
 | `started` | `unix_ms`, `pid`, `supervisor_pid`, `io`, `identity` | the command started as `pid`, which is also its process group id. Log timestamps (`ts_ns`) count from this moment. `io` is how the streams really are connected: as in `meta.json`, or `pipes` if `hybrid` got no terminal. `identity` tells the command from a later process with the same id ([lost jobs](#lost-jobs)); null or absent if it isn't known |
 | `log_error` | `unix_ms`, `error` | writing the output log failed; output after this is lost. Written once |
-| `exited` | `unix_ms`, `exit_code`, `signal`, `error`, `lingering`, `killed` | the command ended; same values as `exit.json` |
+| `exited` | `unix_ms`, `exit_code`, `signal`, `error`, `lingering`, `killed`, `usage` | the command ended; same values as `exit.json` |
 | `reaped` | `unix_ms`, `signal`, `pids` | with `--reap`, the supervisor sent `signal` to the processes the command left behind |
 | `drained` | `unix_ms` | the output is closed and no process of the job is left. Always the last line |
 
@@ -111,7 +111,7 @@ Written as soon as the command exits, and never changed after; see
 [Two moments](#two-moments-exited-and-drained).
 
 ```json
-{"v":1,"exit_code":null,"signal":15,"core_dumped":false,"elapsed_ms":312388,"ended_unix_ms":1766340312400,"error":null,"lingering":null,"killed":true}
+{"v":1,"exit_code":null,"signal":15,"core_dumped":false,"elapsed_ms":312388,"ended_unix_ms":1766340312400,"error":null,"lingering":null,"killed":true,"usage":{"peak_rss_bytes":831512576,"user_ms":240100,"system_ms":21000}}
 ```
 
 | Field | Type | Meaning |
@@ -125,6 +125,14 @@ Written as soon as the command exits, and never changed after; see
 | `error` | object or null | `{"code": "...", "message": "..."}` if the job ended without the command running to completion |
 | `lingering` | object or null | what the command left behind when it exited: `{"pids": [...], "output_open": bool}`, or null if nothing. `pids` are the job's processes still running, sorted; `output_open` is whether something still held the command's stdout or stderr open |
 | `killed` | boolean | whether `outwait kill` stopped the command (`kill.json` existed when it exited) |
+| `usage` | object or null | what the job used, or null if the command never ran; absent in jobs from before v0.3.0 |
+| `usage.peak_rss_bytes` | integer | the most resident memory the job's processes had at one time, added up |
+| `usage.user_ms`, `usage.system_ms` | integer | CPU time of the command and the processes it waited for |
+
+`peak_rss_bytes` is the highest of the supervisor's samples (at 100 ms, then at growing intervals up to 1 s on
+Linux and 5 s on macOS), but at least the peak of the largest single process, which the system reports. A
+shorter peak of several processes can be missed, and memory they share counts once for each
+([ADR 0018](../explanation/decisions/0018-peak-memory-is-sampled.md)).
 
 Exactly one of `exit_code`, `signal` and `error` is not null.
 

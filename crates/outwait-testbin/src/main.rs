@@ -8,6 +8,7 @@
 //! | `err:TEXT` | write `TEXT` and a newline to stderr, then flush |
 //! | `write:TEXT` | write `TEXT` to stdout without a newline (a prompt), then flush |
 //! | `sleep:MS` | sleep for `MS` milliseconds |
+//! | `alloc:MIB` | allocate `MIB` MiB, write to all of it and keep it until the end |
 //! | `exit:CODE` | exit immediately with `CODE` (0 to 255) |
 //! | `cwd:` | write the working directory and a newline to stdout |
 //! | `env:NAME` | write the value of variable `NAME` (empty if unset) and a newline to stdout |
@@ -43,6 +44,7 @@ enum Step {
     Write(Vec<u8>),
     Err(Vec<u8>),
     Sleep(Duration),
+    Alloc(usize),
     Exit(u8),
     Cwd,
     Env(String),
@@ -77,8 +79,11 @@ fn main() -> ExitCode {
 }
 
 fn run(steps: &[Step]) -> io::Result<u8> {
+    let mut allocated = Vec::new();
     for step in steps {
         match step {
+            // Not zeros, which the system could provide without using memory.
+            Step::Alloc(mib) => allocated.push(std::hint::black_box(vec![1_u8; mib << 20])),
             Step::Out(text) => write_line(&mut io::stdout().lock(), text)?,
             Step::Write(text) => {
                 let mut out = io::stdout().lock();
@@ -167,6 +172,10 @@ fn parse_step(arg: &str) -> Result<Step, String> {
             .parse()
             .map(|ms| Step::Sleep(Duration::from_millis(ms)))
             .map_err(|_| format!("`sleep:{value}` needs milliseconds")),
+        "alloc" => value
+            .parse()
+            .map(Step::Alloc)
+            .map_err(|_| format!("`alloc:{value}` needs a number of MiB")),
         "exit" => value
             .parse()
             .map(Step::Exit)
@@ -280,6 +289,7 @@ mod tests {
         assert!(parse_step("out").is_err());
         assert!(parse_step("nope:1").is_err());
         assert!(parse_step("sleep:soon").is_err());
+        assert!(parse_step("alloc:-1").is_err());
         assert!(parse_step("exit:256").is_err());
         assert!(parse_step("cwd:x").is_err());
         assert!(parse_step("env:").is_err());

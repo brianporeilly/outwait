@@ -33,10 +33,12 @@ use rustix::process::Signal;
 
 use crate::job::{
     ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION, JobDir,
-    JobError, Lingering, Meta, files, fsutil, tree,
+    JobError, Lingering, Meta, Resources, files, fsutil, tree,
 };
 use crate::log::{LogWriter, Stream, WriterOptions};
 use crate::sys::pty::{self, Pty};
+use crate::sys::wait::wait;
+use crate::usage::Sampler;
 
 /// Bytes read from a pipe at a time.
 const READ_SIZE: usize = 64 * 1024;
@@ -217,11 +219,11 @@ fn supervise(
     {
         let sender = sender.clone();
         threads.push(thread::spawn(move || {
-            let status = child.wait();
+            let exited = wait(pid);
             // Held until now because macOS can discard output still in the terminal when the
             // command closes it last. Closing it here lets the reader see the end.
             drop(slave);
-            let _ = sender.send(Message::Exited(status));
+            let _ = sender.send(Message::Exited(exited));
         }));
     }
     // `sender` stays alive, so the channel never disconnects and every wait below is bounded
@@ -236,6 +238,7 @@ fn supervise(
         command: pid,
         reap_after: meta.reap_after_ms.map(Duration::from_millis),
         open_pipes,
+        sampler: Sampler::start(pid),
     };
     let exit = job.run(&messages)?;
     drop(sender);
@@ -327,7 +330,7 @@ enum Message {
     /// A pipe or the terminal reached end of file.
     Closed,
     /// The command exited.
-    Exited(io::Result<ExitStatus>),
+    Exited(io::Result<(ExitStatus, Resources)>),
 }
 
 struct Supervised<'a> {
@@ -339,12 +342,14 @@ struct Supervised<'a> {
     command: u32,
     reap_after: Option<Duration>,
     open_pipes: usize,
+    sampler: Sampler,
 }
 
 /// The command has exited; its exit is recorded once the pipes close, or once `SETTLE` passes
 /// with processes left, or `SETTLE_LIMIT` passes without.
 struct Pending {
     status: ExitStatus,
+    usage: Resources,
     elapsed: Duration,
     ended_unix_ms: u64,
     settle_until: Instant,
@@ -375,9 +380,12 @@ impl Supervised<'_> {
                     self.open_pipes -= 1;
                     next_check = Instant::now();
                 }
-                Some(Message::Exited(status)) => {
+                Some(Message::Exited(exited)) => {
+                    let (status, mut usage) = exited.map_err(JobError::io(self.dir.path()))?;
+                    usage.peak_rss_bytes = usage.peak_rss_bytes.max(self.sampler.peak());
                     pending = Some(Pending {
-                        status: status.map_err(JobError::io(self.dir.path()))?,
+                        status,
+                        usage,
                         elapsed: self.started.elapsed(),
                         ended_unix_ms: fsutil::now_unix_ms(),
                         settle_until: Instant::now() + SETTLE,
@@ -457,6 +465,7 @@ impl Supervised<'_> {
         let mut exit = ExitRecord::from_status(done.status, done.elapsed, done.ended_unix_ms);
         exit.lingering =
             (!pids.is_empty() || output_open).then_some(Lingering { pids, output_open });
+        exit.usage = Some(done.usage);
         exit.killed = self.dir.file(files::KILL).exists();
         finish(self.dir, &mut self.events, &exit)?;
         Ok(exit)
@@ -501,6 +510,7 @@ fn finish(dir: &JobDir, events: &mut EventLog, exit: &ExitRecord) -> Result<(), 
         error: exit.error.clone(),
         lingering: exit.lingering.clone(),
         killed: exit.killed,
+        usage: exit.usage,
     })?;
     fsutil::write_json_atomic(&dir.file(files::EXIT), exit)
 }

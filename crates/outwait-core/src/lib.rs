@@ -25,5 +25,6 @@ pub mod normalize;
 pub mod search;
 pub mod supervisor;
 mod sys;
+mod usage;
 pub mod view;
 pub mod wait;

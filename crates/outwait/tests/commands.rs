@@ -276,6 +276,7 @@ fn wait_json_has_the_envelope() {
         "killed",
         "error",
         "lingering",
+        "usage",
         "elapsed_s",
         "idle_s",
         "bytes",
@@ -1566,4 +1567,45 @@ fn suggest_as_a_hook() {
     }
     // Only 2 refuses a call, so a hook that breaks doesn't stop the agent.
     assert_eq!(hook("nonsense").status.code(), Some(125));
+}
+
+// ---- usage ----
+
+#[test]
+fn usage_adds_up_the_memory_of_all_processes() {
+    let state = State::new();
+    // Three processes with 40 MiB each at the same time, for long enough to be sampled also where a
+    // sample starts `ps`.
+    let id = state.run(
+        "memory",
+        &[],
+        &[
+            "bg:alloc:40,sleep:2000",
+            "bg:alloc:40,sleep:2000",
+            "alloc:40",
+            "sleep:2000",
+        ],
+    );
+    let (running, _) = state.json(&["status", &id]);
+    assert_eq!(running["usage"], Value::Null);
+    let (reply, code) = state.json(&["wait", &id]);
+    assert_eq!(code, 0);
+    let mib = reply["usage"]["peak_rss_bytes"].as_u64().unwrap() >> 20;
+    assert!((120..200).contains(&mib), "{reply}");
+    let output = state.ow().args(["status", &id]).output().unwrap();
+    assert!(stdout(&output).contains(" peak memory, "), "{output:?}");
+}
+
+#[test]
+fn usage_counts_the_cpu_time_of_children() {
+    let state = State::new();
+    let script = "sh -c 'i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done'; true";
+    let output = state
+        .ow()
+        .args(["run", "--wait", "--json", "--", "sh", "-c", script])
+        .output()
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let seconds = |field: &str| reply["usage"][field].as_f64().unwrap();
+    assert!(seconds("user_s") + seconds("system_s") > 0.02, "{reply}");
 }

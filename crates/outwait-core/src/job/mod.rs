@@ -29,7 +29,7 @@ pub use ids::{MAX_NAME_LEN, validate_name, validate_tag};
 pub use kill::{KillOptions, KillReport, Signal, kill};
 pub use records::{
     ColorEnv, ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION,
-    KillRequest, Lingering, Meta,
+    KillRequest, Lingering, Meta, Resources,
 };
 pub use store::{GcOptions, GcReport, Removed, Usage, gc, list};
 

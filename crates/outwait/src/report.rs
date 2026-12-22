@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use outwait_core::job::{ErrorInfo, Event, IoMode, JobDir, JobState, Lingering, LostCommand};
+use outwait_core::job::{
+    ErrorInfo, Event, IoMode, JobDir, JobState, Lingering, LostCommand, Resources,
+};
 use outwait_core::log::Stream;
 use outwait_core::view::{self, Line, Streams, Tail};
 use outwait_core::wait::{Fired, Outcome};
@@ -57,6 +59,8 @@ pub(crate) struct Report {
     /// Lost jobs only.
     #[serde(skip_serializing_if = "Option::is_none")]
     lost: Option<Lost>,
+    /// Known once the command has exited.
+    usage: Option<JsonUsage>,
     elapsed_s: Option<f64>,
     idle_s: Option<f64>,
     bytes: Counts,
@@ -91,6 +95,24 @@ impl From<LostCommand> for Lost {
             _ => ("unknown", Vec::new()),
         };
         Self { command, pids }
+    }
+}
+
+/// [`Resources`] in JSON.
+#[derive(Debug, Serialize)]
+struct JsonUsage {
+    peak_rss_bytes: u64,
+    user_s: f64,
+    system_s: f64,
+}
+
+impl From<Resources> for JsonUsage {
+    fn from(usage: Resources) -> Self {
+        Self {
+            peak_rss_bytes: usage.peak_rss_bytes,
+            user_s: millis_to_secs(usage.user_ms),
+            system_s: millis_to_secs(usage.system_ms),
+        }
     }
 }
 
@@ -272,6 +294,7 @@ impl Report {
                 JobState::Lost => Some(dir.lost_command()?.into()),
                 _ => None,
             },
+            usage: exit.as_ref().and_then(|e| e.usage).map(Into::into),
             elapsed_s,
             idle_s,
             bytes: Counts {
@@ -444,6 +467,14 @@ impl Report {
             }
             if !times.is_empty() {
                 writeln!(out, "  time:    {}", times.join(", "))?;
+            }
+            if let Some(usage) = &self.usage {
+                writeln!(
+                    out,
+                    "  usage:   {} peak memory, {} CPU time",
+                    format_size(usage.peak_rss_bytes),
+                    format_duration(usage.user_s + usage.system_s)
+                )?;
             }
             writeln!(
                 out,
