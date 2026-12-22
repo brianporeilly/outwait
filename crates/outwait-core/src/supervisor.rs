@@ -173,8 +173,11 @@ fn supervise(
         }
     };
     let pid = child.id();
+    let unix_ms = fsutil::now_unix_ms();
     events.append(&Event::Started {
-        unix_ms: fsutil::now_unix_ms(),
+        unix_ms,
+        // Until the child is waited for, its pid can't be reused.
+        identity: tree::identity(pid),
         pid,
         supervisor_pid: std::process::id(),
         io: Some(io),

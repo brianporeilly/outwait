@@ -4,7 +4,9 @@ use std::str::FromStr;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{JOB_SCHEMA_VERSION, JobDir, JobError, JobState, KillRequest, files, fsutil, tree};
+use super::{
+    JOB_SCHEMA_VERSION, JobDir, JobError, JobState, KillRequest, LostCommand, files, fsutil, tree,
+};
 
 /// How often to look whether signalled processes are gone.
 const POLL: Duration = Duration::from_millis(20);
@@ -116,8 +118,8 @@ pub struct KillReport {
 /// supervisor to record the exit and finish draining. Returns at once with an empty report if
 /// nothing of the job is running.
 ///
-/// A job whose supervisor is gone (`lost`) is found by its process group only; process ids can
-/// be reused once a job is over, so a lost job is best stopped soon.
+/// A job whose supervisor is gone (`lost`) is found by its process group only. Processes that turn
+/// out not to be the job's are left alone; in doubt ([`LostCommand::Unknown`]) they are stopped.
 ///
 /// # Errors
 ///
@@ -134,7 +136,12 @@ pub fn kill(dir: &JobDir, options: &KillOptions) -> Result<KillReport, JobError>
             return Ok(KillReport::default());
         }
         JobState::Running | JobState::Exited { draining: true, .. } => true,
-        JobState::Lost => false,
+        JobState::Lost => {
+            if dir.lost_command()? == LostCommand::Gone {
+                return Ok(KillReport::default());
+            }
+            false
+        }
     };
     let Some((command, supervisor)) = dir.pids()? else {
         return Ok(KillReport::default());

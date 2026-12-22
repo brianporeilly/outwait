@@ -403,8 +403,9 @@ JSON:
 
 - **`jobs`**: the jobs that had something to stop, as above.
 - **`failed`**: jobs it couldn't stop, as `{"id":…,"error":{"code":…,"message":…}}`; it exits with 125.
-- **`lost`**: lost jobs, which are left alone. With their supervisor gone, only a process id is left to
-  find them by, and another process may have it by now. `ow kill ID` stops one.
+- **`lost`**: lost jobs whose remaining processes can't be confirmed to be theirs
+  ([`unknown`](job-directory.md#lost-jobs)), so they are left alone. `ow kill ID` stops them. Other lost jobs
+  are stopped like the rest.
 
 It exits with 0 if there was nothing to stop, and with 1 if any `remaining` is not empty. A job that
 starts while it runs may be missed, so first stop whatever starts jobs.
@@ -517,6 +518,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `killed` | Stopped by `ow kill`. |
 | `error` | `{"code","message"}` when the job failed in outwait, for example `spawn_failed`. |
 | `lingering` | Processes or open output the command left behind when it exited, else `null`. |
+| `lost` | Lost jobs only: `{"command","pids"}`. `command` is `running` (its output is no longer recorded), `gone` or `unknown` (`pids` may not be the job's); see [lost jobs](job-directory.md#lost-jobs). |
 | `elapsed_s` | Run time: until the exit once exited, until now before. |
 | `idle_s` | Seconds since the last output, while running or draining; else `null`. |
 | `bytes`, `lines` | Output recorded per stream. A last line without a newline counts. |

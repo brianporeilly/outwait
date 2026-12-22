@@ -52,6 +52,55 @@ fn select(procs: &[Proc], command: u32, supervisor: Option<u32>, me: u32) -> Vec
     members.into_iter().collect()
 }
 
+/// Identifies process `pid` among all that ever have this pid: when it started, as the system
+/// reports it, which doesn't change with the clock. On Linux it begins with [`place`]. `None` if
+/// there is no such process, or it can't be read.
+#[cfg(target_os = "linux")]
+pub(crate) fn identity(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    Some(format!("{}/{}", place()?, parse_start(&stat)?))
+}
+
+/// Which boot and which process id namespace (container) this is. Pids from another one mean
+/// nothing here.
+#[cfg(target_os = "linux")]
+pub(crate) fn place() -> Option<String> {
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let namespace = std::fs::read_link("/proc/self/ns/pid").ok()?;
+    Some(format!("{}/{}", boot.trim(), namespace.to_str()?))
+}
+
+/// The start time in `/proc/<pid>/stat`, in clock ticks since boot.
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(dead_code, reason = "Linux only")
+)]
+fn parse_start(stat: &str) -> Option<u64> {
+    // Field 22; the first one after the command name is field 3.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_ascii_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn identity(pid: u32) -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        // The same text whatever the caller's language and time zone.
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let start = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!start.is_empty()).then_some(start)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn place() -> Option<String> {
+    None
+}
+
 /// Sends `signal` to the command's process group and to each of `pids`, ignoring processes
 /// that are already gone.
 pub(crate) fn signal(command: u32, pids: &[u32], signal: Signal) {
@@ -220,6 +269,24 @@ mod tests {
         );
         assert_eq!(parse_stat("123 (zombie) Z 45 67 67"), None);
         assert_eq!(parse_stat("garbage"), None);
+    }
+
+    #[test]
+    fn parses_the_start_time() {
+        let stat = "7 (a b) c) S 1 7 7 0 -1 4194560 8 9 10 11 12 13 14 15 20 0 1 0 987654 23 24";
+        assert_eq!(parse_start(stat), Some(987_654));
+        assert_eq!(parse_start("7 (x) S 1"), None);
+    }
+
+    #[test]
+    fn identities_are_stable_and_need_a_process() {
+        let me = std::process::id();
+        assert!(identity(me).is_some());
+        assert_eq!(identity(me), identity(me));
+        assert_eq!(identity(u32::MAX), None);
+        if let Some(place) = place() {
+            assert!(identity(me).unwrap().starts_with(&place));
+        }
     }
 
     #[test]

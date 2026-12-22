@@ -472,3 +472,21 @@ fn terminal_output_is_complete_and_unchanged() {
         assert_eq!(text, expected, "{io:?}");
     }
 }
+
+#[test]
+fn a_lost_command_is_judged_by_its_identity() {
+    let at_home = |recorded, current| judge(vec![7], recorded, current, Some("boot/ns"));
+    let running = LostCommand::Running { pids: vec![7] };
+    let unknown = LostCommand::Unknown { pids: vec![7] };
+    assert_eq!(at_home(Some("boot/ns/5"), Some("boot/ns/5")), running);
+    assert_eq!(
+        at_home(Some("boot/ns/5"), Some("boot/ns/9")),
+        LostCommand::Gone
+    );
+    // The command is gone, but its group isn't.
+    assert_eq!(at_home(Some("boot/ns/5"), None), unknown);
+    assert_eq!(at_home(Some("old/ns/5"), None), LostCommand::Gone);
+    assert_eq!(at_home(None, Some("boot/ns/5")), unknown);
+    // Where the place is unknown.
+    assert_eq!(judge(vec![7], Some("5"), None, None), unknown);
+}
