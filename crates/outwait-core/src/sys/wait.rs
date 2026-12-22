@@ -60,6 +60,7 @@ mod tests {
     #[test]
     #[expect(clippy::zombie_processes, reason = "`wait` waits for it")]
     fn returns_the_status_and_the_usage() {
+        let _children = crate::testing::own_children();
         let child = Command::new(outwait_testbin::path())
             .args(["alloc:32", "exit:7"])
             .spawn()

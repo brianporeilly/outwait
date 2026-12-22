@@ -25,6 +25,8 @@ pub mod normalize;
 pub mod search;
 pub mod supervisor;
 mod sys;
+#[cfg(test)]
+mod testing;
 mod usage;
 pub mod view;
 pub mod wait;

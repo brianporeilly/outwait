@@ -41,7 +41,9 @@ Profiles are in `.config/nextest.toml`. `default` terminates tests that run past
 3. **Isolated state.** Every test that creates jobs uses its own `tempfile::TempDir` as
    `OUTWAIT_DIR`. Tests never touch the real state directory or the home directory.
 4. **Clean up processes.** Tests kill every job they start, including on failure (use a guard
-   that kills on drop). A test leaking processes is a failing test.
+   that kills on drop). A test leaking processes is a failing test. Unit tests in `outwait-core`
+   that have child processes hold `own_children()`, because plain `cargo test` runs them in one
+   process, where a supervisor takes all children for its job's.
 5. **Bounded.** Every test finishes in seconds; the nextest timeout is a safety net, not a design
    tool. Mark genuinely slow tests and keep them few.
 6. **Snapshots are redacted.** Timestamps, durations, job ids, paths, PIDs and byte counts that
