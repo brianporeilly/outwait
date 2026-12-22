@@ -6,26 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+For agents and the harnesses that run them: MCP tools, tags to clean up after a session, and a way to
+detach from a slow command instead of killing it.
+
 ### Added
 
-- `ow mcp` serves outwait's commands as MCP tools (`run`, `wait`, `read`, `status`, `list`, `kill`),
-  for agents that use tools rather than a shell. It speaks MCP 2026-07-28 and the older versions
-  that open with `initialize`.
-- Tags: `ow run --tag TAG` or the `OUTWAIT_TAGS` variable marks jobs, `ow ls --tag` lists them and
-  `ow kill --tag` stops them all, for example when an agent session ends. Job reports, `ls --json` and
-  `meta.json` have a new `tags` field.
-- `--tail all` for `wait` and `run --wait`: with `--timeout`, a quick command returns its output in full,
-  and a slow one returns a job id and goes on.
-- A lost job's report says in `lost` whether its command is still running.
+- **MCP server.** `ow mcp` offers `run`, `wait`, `read`, `status`, `list` and `kill` as tools, for agents
+  that use tools rather than a shell. To set it up, see
+  [connect an agent over MCP](https://github.com/brianporeilly/outwait/blob/main/docs/how-to/connect-over-mcp.md).
+- **Tags.** `ow run --tag TAG`, or `OUTWAIT_TAGS` in the environment, marks jobs. `ow ls --tag` lists them
+  and `ow kill --tag` stops them all, for example when an agent session ends. Reports and `ls --json`
+  have a new `tags` field.
+- **Detaching from slow commands.** `ow run --wait --tail all --timeout 100s` returns a quick command's
+  output, up to the size limit below, and a job id for a slow one, which goes on.
+- **Lost jobs explained.** If a job's supervisor died, the report says in `lost` whether the command is
+  still running.
 
 ### Changed
 
-- The output in a wait's report is limited to 16 KiB by default, also over MCP. `--max-bytes` changes the
-  limit, and the new `tail_truncated` field says when lines were left out.
+- **Wait reports have a size limit:** 16 KiB of output by default. `--max-bytes` changes it, `0` removes
+  it, and the new `tail_truncated` field says when lines were left out.
 
 ### Fixed
 
-- `ow kill` on a lost job no longer signals another process that has got the command's process id since.
+- `ow kill` on a lost job could stop an unrelated process that had since got the same process id. It
+  now checks first.
 
 ## [0.1.0] - 2026-12-22
 
