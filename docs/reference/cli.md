@@ -12,7 +12,8 @@ ow run    [--name NAME] [--env KEY=VALUE]... [--cwd DIR] [--io hybrid|pty|pipes]
 ow wait   ID [--until REGEX] [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none]
           [--since CURSOR] [--tail N] [--json]
 ow status ID [--json]
-ow read   ID [--head N | --tail N] [--stream out|err|both] [--since CURSOR]
+ow read   ID [--grep REGEX [-C N] [-B N] [-A N]] [--head N | --tail N]
+          [--stream out|err|both] [--since CURSOR]
           [--max-bytes SIZE] [--raw | [--color auto|always|never] [--max-line N]]
           [--ts none|elapsed|delta|abs] [--json]
 ow watch  ID [--grep REGEX] [--stream out|err|both] [--since CURSOR] [--timeout DURATION]
@@ -214,7 +215,9 @@ would show it.
 
 | Flag | Meaning |
 | --- | --- |
-| `--head N`, `--tail N` | Only the first or last `N` lines (of the selected streams). |
+| `--grep REGEX` | Only matching lines; see [Searching](#searching). |
+| `--context N`, `--before N`, `--after N` (`-C`, `-B`, `-A`) | With `--grep`: also show `N` lines around, before or after each match. `-B` and `-A` override `-C`. |
+| `--head N`, `--tail N` | Only the first or last `N` lines (of the selected streams), or with `--grep` that many matches. |
 | `--stream out\|err\|both` | Which output. Default `both`. |
 | `--since CURSOR` | Start at a cursor from an earlier `read`, `wait` or `status`. Default 0, the start. |
 | `--max-bytes SIZE` | Stop after about this much output; at least one record is always returned. 0 means no limit. Default `256K`. |
@@ -240,6 +243,33 @@ continue from. JSON:
 
 Lines of one stream are in order; between stdout and stderr, order is the order the supervisor
 read them in, which can differ from the order they were written (they are read separately). With `--io pty` there is one stream, in order.
+
+### Searching
+
+`--grep` takes a [regular expression](https://docs.rs/regex/latest/regex/#syntax) and matches each
+line as the [normalized view](#normalized-view) shows it, without color and before long lines are
+cut, whatever `--raw` and `--color` say. Start the pattern with `(?i)` to ignore case. A last line
+without a newline is searched too.
+
+- Context lines come from the streams `--stream` selects. In human output, `--` separates groups of
+  lines that aren't next to each other, as with `grep`.
+- JSON adds `matches`, the number of matching lines returned, and `match` on each line: `false` for
+  context.
+- No match is not an error: it exits with 0, prints `no lines match` on stderr, and `matches` is 0.
+- `--max-bytes` limits the output, not how much is searched. When it cuts the search short,
+  `truncated` is true; search on with `--since` and the returned `cursor`. The next page can start
+  with the end of a line that was already shown, and context isn't carried over the cut. A line
+  that one stream leaves unfinished while the other fills a whole page is searched in two parts.
+  With `--tail`, the oldest matches are left out instead.
+
+```json
+{"v":1,"id":"build-1","lines":[
+  {"stream":"err","text":"error[E0308]: mismatched types","ts_s":4.1,"partial":false,"match":true},
+  {"stream":"err","text":"  --> src/main.rs:4:9","ts_s":4.1,"partial":false,"match":false}],
+ "matches":1,"cursor":48211,"truncated":false,"omitted_bytes":0}
+```
+
+To see matches as they are written, use [`ow watch --grep`](#ow-watch).
 
 ### Normalized view
 

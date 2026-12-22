@@ -13,11 +13,23 @@ Arguments:
           Job id, or a name for that name's latest job
 
 Options:
+      --grep <REGEX>
+          Only lines that match this regular expression (as shown without color; `(?i)` at the start ignores case)
+
+  -C, --context <N>
+          With `--grep`: also show N lines before and after each match
+
+  -B, --before <N>
+          With `--grep`: also show N lines before each match (overrides `--context`)
+
+  -A, --after <N>
+          With `--grep`: also show N lines after each match (overrides `--context`)
+
       --head <N>
-          Only the first N lines
+          Only the first N lines, or with `--grep` the first N matches
 
       --tail <N>
-          Only the last N lines
+          Only the last N lines, or with `--grep` the last N matches
 
       --stream <STREAM>
           Which output to show

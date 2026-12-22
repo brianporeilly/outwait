@@ -49,3 +49,5 @@ All notable changes to this project are documented here. The format follows
   Durations accept `d` for days.
 - `ow run --io hybrid|pty|pipes`. The new default, `hybrid`, puts stdout on a terminal so programs
   don't hold back output, and keeps stderr on a pipe (ADR 0014). Reports have an `io` field.
+- `ow read --grep` searches a job's output, with context lines (`-C`, `-B`, `-A`); `--head` and
+  `--tail` then count matches.

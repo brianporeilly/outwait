@@ -628,6 +628,93 @@ fn read_heads_tails_and_filters() {
 }
 
 #[test]
+fn read_grep_finds_lines_with_context() {
+    let state = State::new();
+    let id = state.finished(
+        "search",
+        &[
+            "out:one",
+            r"out:\e[31merror\e[0m: first",
+            "out:three",
+            "out:four",
+            "out:five",
+            "out:Error: second",
+        ],
+    );
+    let grep = |args: &[&str]| {
+        let output = state.ow().arg("read").arg(&id).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        (stdout(&output), stderr(&output))
+    };
+    // Matched as shown, so the color code before `error` doesn't matter.
+    assert_eq!(grep(&["--grep", "^error"]).0, "error: first\n");
+    assert_eq!(
+        grep(&["--grep", "(?i)^error", "-C1"]).0,
+        "one\nerror: first\nthree\n--\nfive\nError: second\n"
+    );
+    assert_eq!(
+        grep(&["--grep", "(?i)^error", "-C1", "-B0", "--head", "1"]).0,
+        "error: first\nthree\n"
+    );
+    assert_eq!(
+        grep(&["--grep", "(?i)^error", "--tail", "1"]).0,
+        "Error: second\n"
+    );
+    assert_eq!(
+        grep(&["--grep", "nothing"]),
+        (String::new(), "no lines match\n".to_owned())
+    );
+
+    let (reply, code) = state.json(&["read", &id, "--grep", "^error", "-A", "1"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["matches"], 1);
+    let lines = reply["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["match"], true);
+    assert_eq!(lines[1]["text"], "three");
+    assert_eq!(lines[1]["match"], false);
+
+    // Context needs a pattern.
+    state.ow().args(["read", &id, "-C1"]).assert().code(125);
+}
+
+#[test]
+fn read_grep_continues_after_a_byte_limit() {
+    let state = State::new();
+    let steps: Vec<String> = (0..50)
+        .flat_map(|i| [format!("out:hit {i}"), "sleep:1".to_owned()])
+        .collect();
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    let id = state.finished("many", &steps);
+    let mut since = "0".to_owned();
+    let mut texts = Vec::new();
+    let mut pages = 0;
+    loop {
+        let (reply, _) = state.json(&[
+            "read",
+            &id,
+            "--grep",
+            "^hit",
+            "--max-bytes",
+            "100",
+            "--since",
+            &since,
+        ]);
+        for line in reply["lines"].as_array().unwrap() {
+            texts.push(line["text"].as_str().unwrap().to_owned());
+        }
+        pages += 1;
+        if reply["truncated"] == false {
+            break;
+        }
+        since = reply["cursor"].to_string();
+    }
+    let expected: Vec<String> = (0..50).map(|i| format!("hit {i}")).collect();
+    assert_eq!(texts, expected);
+    assert!(pages > 1);
+}
+
+#[test]
 fn read_pages_with_max_bytes_and_since() {
     // One long line arrives in several records (pipes are read 64 KiB at a time), so a byte
     // limit has to cut it into partial lines.
