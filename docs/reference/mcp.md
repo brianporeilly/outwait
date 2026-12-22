@@ -11,11 +11,11 @@ The descriptions and parameters that the model sees come from `tools/list`, whic
 
 | Tool | Like | Required | Optional |
 | --- | --- | --- | --- |
-| `run` | [`ow run`](cli.md#ow-run) | `command` | `name`, `cwd`, `env`, `io`, `reap_s`, `wait`, and `until`, `fail_on`, `stall_s`, `timeout_s`, `tail` as for `wait` |
+| `run` | [`ow run`](cli.md#ow-run) | `command` | `name`, `tags`, `cwd`, `env`, `io`, `reap_s`, `wait`, and `until`, `fail_on`, `stall_s`, `timeout_s`, `tail` as for `wait` |
 | `wait` | [`ow wait`](cli.md#ow-wait) | `id` | `until`, `fail_on`, `stall_s`, `timeout_s`, `since`, `tail` |
 | `read` | [`ow read`](cli.md#ow-read) | `id` | `grep`, `context`, `head`, `tail`, `stream`, `since`, `max_bytes` |
 | `status` | [`ow status`](cli.md#ow-status) | `id` | |
-| `list` | [`ow ls`](cli.md#ow-ls) | | `below`, `name`, `states`, `limit` |
+| `list` | [`ow ls`](cli.md#ow-ls) | | `below`, `name`, `tag`, `states`, `limit` |
 | `kill` | [`ow kill`](cli.md#ow-kill) | `id` | `signal`, `grace_s` |
 
 Differences from the CLI:
@@ -46,6 +46,8 @@ A reply is the object that the command prints with `--json`, as `structuredConte
   jobs started elsewhere, and any job can be stopped with `kill`.
 - **Calls run side by side**, so a `wait` holds up nothing else.
 - **Cancelling** a `wait`, or a `run` that waits, ends the waiting and not the job.
+- **Tags:** jobs get the tags in the server's `OUTWAIT_TAGS`, besides those in `tags`, so a harness can
+  [stop a session's jobs](../how-to/clean-up-after-a-session.md).
 - **The server exits** when its stdin closes.
 - **The environment** of the server is that of its jobs, and `OUTWAIT_DIR` and the
   [other variables](cli.md#environment) work as for the CLI.

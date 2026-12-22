@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
 - `ow mcp` serves outwait's commands as MCP tools (`run`, `wait`, `read`, `status`, `list`, `kill`),
   for agents that use tools rather than a shell. It speaks MCP 2026-07-28 and the older versions
   that open with `initialize`.
+- Tags: `ow run --tag TAG` or the `OUTWAIT_TAGS` variable marks jobs, `ow ls --tag` lists them and
+  `ow kill --tag` stops them all, for example when an agent session ends. Job reports, `ls --json` and
+  `meta.json` have a new `tags` field.
 
 ## [0.1.0] - 2026-12-22
 

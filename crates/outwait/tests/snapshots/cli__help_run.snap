@@ -11,6 +11,7 @@ Arguments:
 
 Options:
       --name <NAME>              Name the job; its id becomes NAME-1, NAME-2, ...
+      --tag <TAG>                Tag the job, to find it with `ls --tag` and `kill --tag` (repeat, or separate with commas). Tags in `OUTWAIT_TAGS` are added
       --env <KEY=VALUE>          Set a variable for the command (repeatable)
       --cwd <DIR>                Working directory for the command (default: the current one)
       --io <MODE>                How to connect the command: `hybrid` gives it a terminal on stdout and a pipe on stderr, `pty` one terminal for everything, `pipes` no terminal [default: hybrid] [possible values: hybrid, pty, pipes]

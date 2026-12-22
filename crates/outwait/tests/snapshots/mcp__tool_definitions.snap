@@ -58,6 +58,13 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "minimum": 0,
           "type": "number"
         },
+        "tags": {
+          "description": "Labels to find the job by with `list`. Letters, digits, `_`, `.` and `-`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tail": {
           "description": "How many of the last lines of output to include. Default 10.",
           "minimum": 0,
@@ -248,6 +255,10 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
             "type": "string"
           },
           "type": "array"
+        },
+        "tag": {
+          "description": "Only jobs with this tag.",
+          "type": "string"
         }
       },
       "required": [],

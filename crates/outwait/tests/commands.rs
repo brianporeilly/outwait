@@ -26,6 +26,7 @@ impl State {
         command.env("OUTWAIT_DIR", self.path());
         // Color depends on these; tests set them where they need them.
         command.env_remove("NO_COLOR").env_remove("CLICOLOR_FORCE");
+        command.env_remove("OUTWAIT_TAGS");
         command
     }
 
@@ -1251,4 +1252,129 @@ fn kill_escalates_and_takes_a_signal() {
         .args(["kill", &id, "--signal", "USR1"])
         .assert()
         .code(125);
+}
+
+// ---- tags ----
+
+#[test]
+fn tags_come_from_the_flag_and_the_environment() {
+    let state = State::new();
+    let output = state
+        .ow()
+        .env("OUTWAIT_TAGS", "session-1, ci,")
+        .args([
+            "run", "--json", "--tag", "b,a", "--tag", "ci", "--wait", "--",
+        ])
+        .arg(outwait_testbin::path())
+        .arg("exit:0")
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let tags = serde_json::json!(["a", "b", "ci", "session-1"]);
+    assert_eq!(report["tags"], tags);
+    state.run("untagged", &[], &["exit:0"]);
+
+    let (list, _) = state.json(&["ls", "--tag", "session-1"]);
+    assert_eq!(list["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(list["jobs"][0]["tags"], tags);
+    assert_eq!(
+        state.json(&["ls", "--tag", "x"]).0["jobs"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn unusable_tags_start_nothing() {
+    let state = State::new();
+    state
+        .ow()
+        .args(["run", "--tag", "a b", "--", "true"])
+        .assert()
+        .code(125);
+    let output = state
+        .ow()
+        .env("OUTWAIT_TAGS", "ok,no/slash")
+        .args(["run", "--json", "--", "true"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(125));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["error"]["code"], "invalid_tag");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with("OUTWAIT_TAGS: "), "{message}");
+    assert_eq!(state.json(&["ls"]).0["jobs"], serde_json::json!([]));
+}
+
+/// Stops running jobs and leftovers with the tag, and nothing else.
+#[test]
+fn kill_by_tag() {
+    let state = State::new();
+    let tag = ["--tag", "burst"];
+    let running = state.run("a", &tag, &["sleep:60000"]);
+    let stubborn = state.run("b", &tag, &["ignore:TERM", "out:ready", "sleep:60000"]);
+    state.status_until(&stubborn, |s| s["lines"]["out"] == 1);
+    state.run("done", &tag, &["exit:0"]);
+    state.status_until("done", |s| s["state"] == "exited" && s["draining"] == false);
+    let other = state.run("other", &["--tag", "burst-2"], &["sleep:60000"]);
+
+    let (reply, code) = state.json(&["kill", "--tag", "burst", "--grace", "200ms"]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["tag"], "burst");
+    let ids: Vec<&str> = reply["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [running.as_str(), stubborn.as_str()]);
+    assert_eq!(reply["jobs"][0]["escalated"], serde_json::json!([]));
+    assert_eq!(reply["jobs"][1]["escalated"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["failed"], serde_json::json!([]));
+    assert_eq!(reply["lost"], serde_json::json!([]));
+    assert_eq!(state.json(&["status", &running]).0["killed"], true);
+    assert_eq!(state.json(&["status", &other]).0["state"], "running");
+
+    let output = state
+        .ow()
+        .args(["kill", "--tag", "burst"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "nothing to stop with tag burst\n");
+
+    // One or the other.
+    state.ow().arg("kill").assert().code(125);
+    state
+        .ow()
+        .args(["kill", &other, "--tag", "burst"])
+        .assert()
+        .code(125);
+}
+
+/// A lost job can only be found by a process id that may have been reused, so it is named, not
+/// stopped.
+#[test]
+fn kill_by_tag_leaves_lost_jobs_alone() {
+    let state = State::new();
+    let id = state.run("l", &["--tag", "burst"], &["sleep:60000"]);
+    let supervisor = state
+        .dir(&id)
+        .events()
+        .unwrap()
+        .into_iter()
+        .find_map(|event| match event {
+            job::Event::Started { supervisor_pid, .. } => Some(supervisor_pid),
+            _ => None,
+        })
+        .unwrap();
+    let supervisor = rustix::process::Pid::from_raw(i32::try_from(supervisor).unwrap()).unwrap();
+    rustix::process::kill_process(supervisor, rustix::process::Signal::KILL).unwrap();
+    state.status_until(&id, |s| s["state"] == "lost");
+
+    let (reply, code) = state.json(&["kill", "--tag", "burst"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["jobs"], serde_json::json!([]));
+    assert_eq!(reply["lost"], serde_json::json!([id]));
+    let (reply, _) = state.json(&["kill", &id]);
+    assert_eq!(reply["signalled"].as_array().unwrap().len(), 1);
 }

@@ -60,7 +60,7 @@ ignored: adding a field doesn't change `"v"`.
 ### `meta.json`
 
 ```json
-{"v":1,"id":"build-1","name":"build","argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
+{"v":1,"id":"build-1","name":"build","tags":["session-42"],"argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
 ```
 
 | Field | Type | Meaning |
@@ -68,6 +68,7 @@ ignored: adding a field doesn't change `"v"`.
 | `v` | integer | schema version, `1` |
 | `id` | string | the job id |
 | `name` | string or null | the name the job was started with |
+| `tags` | array of strings | the tags the job was started with, sorted; absent in jobs from before tags, meaning none |
 | `argv` | array of strings | the command and its arguments, run without a shell |
 | `cwd` | string | absolute working directory of the command |
 | `env` | object of strings | variables set on top of the environment the supervisor inherited |

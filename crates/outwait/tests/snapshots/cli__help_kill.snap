@@ -6,13 +6,16 @@ Stop every process of a job: the command, or what it left behind after exiting.
 
 Sends SIGNAL, waits up to GRACE, then sends SIGKILL to anything left. Exits with 1 if processes survive even that.
 
-Usage: outwait kill [OPTIONS] <ID>
+Usage: outwait kill [OPTIONS] [ID]
 
 Arguments:
-  <ID>
+  [ID]
           Job id, or a name for that name's latest job
 
 Options:
+      --tag <TAG>
+          Stop every running job with this tag, and what finished ones left behind
+
       --signal <SIGNAL>
           First signal: TERM, INT, HUP or KILL
           

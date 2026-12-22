@@ -1,6 +1,6 @@
 //! The tools: what they are called with, and their replies, which are the CLI's `--json` objects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -123,6 +123,8 @@ fn seconds(name: &str, value: f64) -> Result<Duration, Failure> {
 struct RunInput {
     command: Vec<String>,
     name: Option<String>,
+    #[serde(default)]
+    tags: BTreeSet<String>,
     cwd: Option<PathBuf>,
     #[serde(default)]
     env: BTreeMap<String, String>,
@@ -181,6 +183,7 @@ fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
     let argv: Vec<OsString> = input.command.into_iter().map(Into::into).collect();
     let mut spec = JobSpec::new(argv, cwd);
     spec.name = input.name;
+    spec.tags = input.tags;
     spec.env = input
         .env
         .into_iter()
@@ -191,7 +194,7 @@ fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
         .reap_s
         .map(|value| seconds("reap_s", value))
         .transpose()?;
-    match run::start(&spec, waits)? {
+    match run::start(spec, waits)? {
         (_, Some(started)) if !waits => reply(&started),
         (dir, _) => wait_on(&dir, &conditions, wait_options.tail),
     }
@@ -299,6 +302,7 @@ fn status(input: &StatusInput) -> Result<Value, Failure> {
 struct ListInput {
     below: Option<PathBuf>,
     name: Option<String>,
+    tag: Option<String>,
     #[serde(default)]
     states: Vec<StateArg>,
     limit: Option<usize>,
@@ -308,6 +312,7 @@ fn list(input: ListInput) -> Result<Value, Failure> {
     let filter = Filter {
         below: input.below,
         name: input.name,
+        tag: input.tag,
         states: input.states,
         limit: input.limit.unwrap_or(DEFAULT_LIMIT),
     };
@@ -392,43 +397,51 @@ fn wait_properties() -> Map<String, Value> {
     }
 }
 
+/// The parameters of `run`.
+fn run_properties() -> Map<String, Value> {
+    let mut properties = wait_properties();
+    properties.extend([
+        ("command".to_owned(), json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "description": "The program and its arguments, for example [\"cargo\", \"test\"]. No shell is involved; for pipes or `&&` use [\"sh\", \"-c\", \"...\"].",
+        })),
+        ("name".to_owned(), text("Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ...")),
+        ("tags".to_owned(), json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Labels to find the job by with `list`. Letters, digits, `_`, `.` and `-`.",
+        })),
+        ("cwd".to_owned(), text("Absolute path of the directory to run in. Give it: the default is wherever this server was started.")),
+        ("env".to_owned(), json!({
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Variables to set for the command.",
+        })),
+        ("io".to_owned(), json!({
+            "type": "string",
+            "enum": ["hybrid", "pty", "pipes"],
+            "description": "`hybrid` (default): stdout is a terminal, stderr a pipe. `pty`: one terminal for everything. `pipes`: no terminal.",
+        })),
+        ("reap_s".to_owned(), duration("Stop processes the command leaves behind, this many seconds after it exits.")),
+        ("wait".to_owned(), json!({
+            "type": "boolean",
+            "description": "Wait for the command to exit, up to `timeout_s`, and report as `wait` does. `until`, `fail_on` and `stall_s` wait too.",
+        })),
+    ]);
+    properties
+}
+
 impl Tool {
     /// The description, the parameters' schemas and the required parameters.
     fn describe(self) -> (&'static str, Value, &'static [&'static str]) {
         match self {
-            Self::Run => {
-                let mut properties = wait_properties();
-                properties.extend([
-                    ("command".to_owned(), json!({
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "minItems": 1,
-                        "description": "The program and its arguments, for example [\"cargo\", \"test\"]. No shell is involved; for pipes or `&&` use [\"sh\", \"-c\", \"...\"].",
-                    })),
-                    ("name".to_owned(), text("Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ...")),
-                    ("cwd".to_owned(), text("Absolute path of the directory to run in. Give it: the default is wherever this server was started.")),
-                    ("env".to_owned(), json!({
-                        "type": "object",
-                        "additionalProperties": { "type": "string" },
-                        "description": "Variables to set for the command.",
-                    })),
-                    ("io".to_owned(), json!({
-                        "type": "string",
-                        "enum": ["hybrid", "pty", "pipes"],
-                        "description": "`hybrid` (default): stdout is a terminal, stderr a pipe. `pty`: one terminal for everything. `pipes`: no terminal.",
-                    })),
-                    ("reap_s".to_owned(), duration("Stop processes the command leaves behind, this many seconds after it exits.")),
-                    ("wait".to_owned(), json!({
-                        "type": "boolean",
-                        "description": "Wait for the command to exit, up to `timeout_s`, and report as `wait` does. `until`, `fail_on` and `stall_s` wait too.",
-                    })),
-                ]);
-                (
-                    "Start a command in the background and return its job id at once, or wait for it first. The output is recorded in full. The job keeps running when this call ends or is cancelled.",
-                    Value::Object(properties),
-                    &["command"],
-                )
-            }
+            Self::Run => (
+                "Start a command in the background and return its job id at once, or wait for it first. The output is recorded in full. The job keeps running when this call ends or is cancelled.",
+                Value::Object(run_properties()),
+                &["command"],
+            ),
             Self::Wait => {
                 let mut properties = wait_properties();
                 properties.extend([
@@ -469,6 +482,7 @@ impl Tool {
                 json!({
                     "below": text("Only jobs started in this directory (an absolute path) or below it."),
                     "name": text("Only jobs with this name."),
+                    "tag": text("Only jobs with this tag."),
                     "states": {
                         "type": "array",
                         "items": {
@@ -500,8 +514,6 @@ impl Tool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     /// The schemas are written by hand; the parser's own list of fields keeps them honest.

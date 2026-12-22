@@ -1,5 +1,6 @@
 //! The job report shared by `status`, `wait` and `run --wait`: JSON and human forms.
 
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ pub(crate) struct Report {
     event: Option<&'static str>,
     pub(crate) id: String,
     name: Option<String>,
+    tags: BTreeSet<String>,
     argv: Vec<String>,
     cwd: String,
     /// How the command's streams are connected.
@@ -171,6 +173,7 @@ impl Report {
             event: None,
             id: meta.id.clone(),
             name: meta.name.clone(),
+            tags: meta.tags,
             argv: meta.argv.clone(),
             cwd: meta.cwd.clone(),
             io: started.and_then(|(.., io)| io).unwrap_or(meta.io),
