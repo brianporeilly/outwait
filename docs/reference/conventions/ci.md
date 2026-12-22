@@ -24,8 +24,16 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 | `deny` | `cargo deny check` (advisories, licenses, bans, sources) | `just deny` |
 | `ci-ok` | fails if any job above failed or was cancelled | n/a |
 
-`meta` also runs the tests for the commit title checker (`just commit-title-tests`). The PR title
+`meta` also runs the tests for the commit title checker (`just commit-title-tests`) and for the
+release scripts (`just release-script-tests`). The PR title
 itself is checked by a separate workflow, `.github/workflows/pr-title.yml` (`just commit-title`).
+
+## Workflow: `.github/workflows/release.yml`
+
+Started by hand on `main`, it tests and builds the binaries and creates a draft release
+([release a new version](../../how-to/release.md)). On PRs that touch the release files, `Cargo.toml`
+or the toolchain, it builds without creating a release. It isn't a required check, because it doesn't
+run on every PR. It never uses a build cache.
 
 ## Required checks
 
@@ -89,8 +97,3 @@ Rules:
 - To pin a new version string in a workflow, put it in an `env:` variable and add a
   `customManagers` entry so Renovate can find it.
 - `just renovate` validates the configuration; CI runs it in the `meta` job.
-
-## Later
-
-Release automation (`release-plz` for versions and changelog, `cargo-dist` for binaries) gets an
-ADR when the first release is near.

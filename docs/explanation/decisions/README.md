@@ -20,3 +20,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0012](0012-cli-exit-codes.md) | CLI exit codes follow `timeout(1)` | Accepted |
 | [0013](0013-exit-codes-for-wait-conditions.md) | Exit codes for wait conditions | Accepted |
 | [0014](0014-stdout-is-a-terminal-by-default.md) | stdout is a terminal by default | Accepted |
+| [0015](0015-releases-are-drafted-by-our-own-workflow.md) | Releases are drafted by our own workflow and published by hand | Accepted |

@@ -91,10 +91,8 @@ minor, `fix` and `perf` are patch.
 While the version is `0.y.z`, Cargo treats the minor number as the breaking one, so: breaking
 changes bump the minor version, everything else that is releasable bumps the patch version.
 
-Release tooling (planned: `release-plz` to open release PRs, compute versions and generate the
-changelog from commit titles; `cargo-dist` for binaries) will be chosen in its own ADR, which will
-also settle the tag format (for example `v0.1.0`). Until then:
-
-- versions stay at `0.0.0` and nothing is tagged;
+- Every crate has the same version, and releases are tagged `v0.1.0`.
 - `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/), and every user-visible
   change adds a line under `## [Unreleased]` in the same PR.
+- A maintainer picks the version and publishes the release: [release a new version](../../how-to/release.md),
+  [ADR 0015](../../explanation/decisions/0015-releases-are-drafted-by-our-own-workflow.md).

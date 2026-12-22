@@ -98,7 +98,7 @@ LICENSE-MIT, LICENSE-APACHE   dual license (ADR 0006)
   for example `feat(cli): add --stall to wait`; breaking changes need `!`. CI checks the title;
   check it yourself with `just commit-title "..."`.
 - Open the PR using the template; `CI OK` and `Conventional PR title` must pass.
-- Versions follow SemVer, computed from those titles when releases start.
+- Versions follow SemVer. Only a maintainer publishes a release ([how](docs/how-to/release.md)).
 - During bootstrap the maintainer may authorize direct pushes to `main`. Only do that when told to.
 
 ## Rust in one screen
