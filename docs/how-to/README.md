@@ -13,6 +13,7 @@ Task-oriented steps for a reader who knows what they want to do.
 ## Using outwait
 
 - [Install outwait](install.md)
+- [Connect an agent over MCP](connect-over-mcp.md)
 - [Use outwait from Claude Code](integrate-with-claude-code.md)
 - [Use outwait from Codex](integrate-with-codex.md)
 - [Use outwait from a Strands-based harness](integrate-with-strands.md)

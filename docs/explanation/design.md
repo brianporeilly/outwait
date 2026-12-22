@@ -285,9 +285,9 @@ compatible; removing or changing a field bumps `v`.
 ## 6. Harness integration
 
 - **CLI + `--json` first.** Models are trained on shell; a CLI works everywhere.
-- **`outwait-mcp`**: thin MCP server mapping tools 1:1 onto the CLI, with the
+- **`ow mcp`**: thin MCP server whose tools return the CLI's JSON, with the
   inner command as a **separate structured field** so permission layers can
-  inspect it.
+  inspect it ([ADR 0016](decisions/0016-mcp-server-in-the-cli.md)).
 - **Per-harness guides** (`docs/how-to/integrate-with-<harness>.md`): a short
   skill/prompt for Claude Code, Codex, Strands-based harnesses, explaining run → wait (background) →
   read, so agents stop improvising `nohup … &`.
@@ -309,7 +309,7 @@ compatible; removing or changing a field bumps `v`.
 
 1. Workspace (done), following the
    [scaffold checklist](../reference/conventions/workspace-scaffold.md): `outwait-core` (log format, job dir, supervisor, reader),
-   `outwait` (CLI, binaries `outwait` + `ow`), `outwait-mcp` (stub).
+   `outwait` (CLI, binaries `outwait` + `ow`), and at first an `outwait-mcp` stub (now `ow mcp`).
 2. Supervisor: spawn with `hybrid`/`pipes`/`pty`, framed log, `exit.json`,
    flock, subreaper, process-group kill. (Done.)
 3. Reader: normalization (CR collapse, escape classes), index, `read`/`status`.
@@ -319,7 +319,7 @@ compatible; removing or changing a field bumps `v`.
 5. `run --until/--wait`, events.jsonl, `--on-event`. (`run --wait`,
    `run --until` and events.jsonl done.)
 6. `ls`, `gc`, `rerun`, `send`. (`ls` and `gc` done.)
-7. MCP wrapper + harness snippets.
+7. MCP wrapper + harness snippets. (Done.)
 
 ## 9. Prior art
 

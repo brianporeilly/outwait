@@ -1,0 +1,10 @@
+---
+source: crates/outwait/tests/cli.rs
+expression: stdout
+---
+Serve these commands to an agent as MCP tools, on stdin and stdout
+
+Usage: outwait mcp
+
+Options:
+  -h, --help  Print help

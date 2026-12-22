@@ -4,6 +4,8 @@ Give a [Strands Agents](https://strandsagents.com/) agent tools that start, wait
 long-running commands through outwait. The tools call the `ow` CLI with `--json` and return its
 replies, so the agent sees exit codes, timings and bounded output instead of raw logs.
 
+If the harness already uses MCP servers, [connecting over MCP](connect-over-mcp.md) needs no tool code.
+
 ## 1. Install `ow`
 
 [Install outwait](install.md). The process that runs the agent needs `ow` on its `PATH` (or use the

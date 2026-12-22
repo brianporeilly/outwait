@@ -36,7 +36,8 @@ The `PR title` workflow checks every title (the `Conventional PR title` check), 
 
 | Scope | For |
 | --- | --- |
-| `core`, `cli`, `mcp`, `testbin` | one crate (`outwait-core`, `outwait`, `outwait-mcp`, `outwait-testbin`) |
+| `core`, `cli`, `testbin` | one crate (`outwait-core`, `outwait`, `outwait-testbin`) |
+| `mcp` | the MCP server, in the `outwait` crate |
 | `docs`, `ci` | an area, when the type alone is ambiguous |
 | `deps`, `toolchain` | dependency and toolchain updates (used by Renovate) |
 | `release` | release preparation |

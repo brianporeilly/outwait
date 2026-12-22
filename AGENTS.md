@@ -74,8 +74,7 @@ Tool setup: [run checks locally](docs/how-to/run-checks-locally.md).
 Cargo.toml           workspace: shared metadata, dependencies, lints, profiles
 crates/
   outwait-core/      library: job dir, log, supervisor, readers (no printing)
-  outwait/           CLI; binaries `outwait` and `ow`
-  outwait-mcp/       MCP server (stub)
+  outwait/           CLI and MCP server (`ow mcp`); binaries `outwait` and `ow`
   outwait-testbin/   scriptable fixture process for tests
 AGENTS.md            this file (CLAUDE.md, GEMINI.md -> AGENTS.md)
 docs/                Diátaxis: tutorials/ how-to/ reference/ explanation/

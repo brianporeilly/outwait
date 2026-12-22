@@ -11,9 +11,8 @@ Cargo.lock
 crates/
   outwait-core/                  library: job dir, log format, supervisor, reader, conditions
     src/lib.rs src/sys/mod.rs
-  outwait/                       CLI; binaries `outwait` and `ow`
+  outwait/                       CLI and MCP server; binaries `outwait` and `ow`
     src/main.rs src/bin/ow.rs tests/
-  outwait-mcp/                   MCP server stub (publish = false until it works)
   outwait-testbin/               test fixture binary (publish = false)
 ```
 

@@ -438,10 +438,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "outwait-mcp"
-version = "0.1.0"
-
-[[package]]
 name = "outwait-testbin"
 version = "0.1.0"
 dependencies = [

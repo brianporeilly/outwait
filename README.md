@@ -12,7 +12,8 @@ ow run --until 'Listening on' -- cargo run    # start, return once ready, keep r
 ```
 
 **Install:** download a binary for Linux or macOS, or build it with Cargo:
-[install outwait](docs/how-to/install.md). To use it from an agent, see the
+[install outwait](docs/how-to/install.md). To use it from an agent, through its shell or as an
+[MCP server](docs/how-to/connect-over-mcp.md), see the
 [how-to guides](docs/how-to/README.md#using-outwait); every command and flag is in the
 [CLI reference](docs/reference/cli.md).
 

@@ -5,8 +5,10 @@
 //! the wait began is matched too. Lines are matched in the [normalized](crate::normalize) form,
 //! without color and uncut, so escape sequences never hide a match. When several conditions hold
 //! at the same check, the first of these wins: [`Fired::FailMatch`], [`Fired::Match`],
-//! [`Fired::Exit`], [`Fired::Lost`], [`Fired::Stall`], [`Fired::Timeout`].
+//! [`Fired::Exit`], [`Fired::Lost`], [`Fired::Stall`], [`Fired::Timeout`], [`Fired::Cancelled`].
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +37,8 @@ pub struct Conditions {
     pub timeout: Option<Duration>,
     /// Where in the log to start matching (0: the start).
     pub since: u64,
+    /// End soon after another thread sets this (`fired: cancelled`).
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 /// Why a wait ended.
@@ -54,6 +58,8 @@ pub enum Fired {
     Stall,
     /// The `timeout` passed.
     Timeout,
+    /// `cancel` was set.
+    Cancelled,
 }
 
 /// How a wait ended.
@@ -153,6 +159,13 @@ pub fn wait(dir: &JobDir, conditions: &Conditions) -> Result<Outcome, WaitError>
         }
         if deadline.is_some_and(|deadline| now >= deadline) {
             return Ok(outcome(Fired::Timeout, None));
+        }
+        if conditions
+            .cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+        {
+            return Ok(outcome(Fired::Cancelled, None));
         }
         // Until something changes, a deadline passes, or the watcher's longest sleep (the job's
         // drain, a released lock, makes no file event).

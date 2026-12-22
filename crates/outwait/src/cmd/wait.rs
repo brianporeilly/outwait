@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use clap::Args;
 use outwait_core::job::JobDir;
-use outwait_core::wait::{self, Conditions, Fired};
+use outwait_core::wait::{self, Conditions, Fired, Outcome};
 use regex::Regex;
 
 use crate::Failure;
@@ -91,6 +91,18 @@ pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
     )
 }
 
+/// Waits on the job, then reports on it with its last `tail` lines.
+pub(crate) fn wait_report(
+    dir: &JobDir,
+    conditions: &Conditions,
+    tail: usize,
+) -> Result<(Outcome, Report), Failure> {
+    let outcome = wait::wait(dir, conditions)?;
+    let mut report = Report::build(dir, Some(outcome.fired), Some(tail))?;
+    report.set_wait(&outcome, conditions.timeout, conditions.stall);
+    Ok((outcome, report))
+}
+
 /// Waits on the job, then prints the report.
 pub(crate) fn wait_and_report(
     dir: &JobDir,
@@ -109,10 +121,9 @@ pub(crate) fn wait_and_report(
         stall: options.stall,
         timeout,
         since,
+        cancel: None,
     };
-    let outcome = wait::wait(dir, &conditions)?;
-    let mut report = Report::build(dir, Some(outcome.fired), Some(options.tail))?;
-    report.set_wait(&outcome, timeout, options.stall);
+    let (outcome, report) = wait_report(dir, &conditions, options.tail)?;
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
     if json {
         report.print_json(&mut out)?;

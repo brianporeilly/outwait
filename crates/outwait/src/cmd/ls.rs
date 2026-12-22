@@ -1,11 +1,11 @@
 //! `outwait ls`.
 
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, ValueEnum};
 use outwait_core::job::{self, JobDir, JobState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Failure;
 use crate::report::now_unix_ms;
@@ -34,8 +34,9 @@ pub(crate) struct LsArgs {
     pub(crate) json: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum StateArg {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StateArg {
     Starting,
     Running,
     /// The command exited; leftover processes or output are still open.
@@ -66,34 +67,64 @@ struct Entry {
 }
 
 #[derive(Debug, Serialize)]
-struct Reply {
+pub(crate) struct Reply {
     v: u32,
     jobs: Vec<Entry>,
     /// Jobs that matched but weren't shown because of `--limit`.
     more: usize,
 }
 
+/// Which jobs to list.
+#[derive(Debug)]
+pub(crate) struct Filter {
+    /// Only jobs started in this directory or below it.
+    pub(crate) below: Option<PathBuf>,
+    pub(crate) name: Option<String>,
+    /// Any of these states; empty for all.
+    pub(crate) states: Vec<StateArg>,
+    pub(crate) limit: usize,
+}
+
 pub(crate) fn ls(args: &LsArgs) -> Result<u8, Failure> {
-    let here = if args.here {
-        Some(std::env::current_dir()?)
-    } else {
-        None
+    let filter = Filter {
+        below: if args.here {
+            Some(std::env::current_dir()?)
+        } else {
+            None
+        },
+        name: args.name.clone(),
+        states: args.state.clone(),
+        limit: if args.all { usize::MAX } else { args.limit },
     };
     let now = now_unix_ms();
+    let reply = list(&filter, now)?;
+    let mut out = io::stdout().lock();
+    if args.json {
+        serde_json::to_writer(&mut out, &reply)?;
+        writeln!(out)?;
+    } else {
+        print_table(&mut out, &reply, now)?;
+    }
+    Ok(crate::exit::SUCCESS)
+}
+
+/// The jobs that `filter` lets through, newest first.
+pub(crate) fn list(filter: &Filter, now: u64) -> Result<Reply, Failure> {
     let mut jobs = Vec::new();
     for dir in job::list(&job::state_dir()?)? {
         // A job removed meanwhile isn't worth failing for.
         let Ok(entry) = entry(&dir, now) else {
             continue;
         };
-        let wanted = here
+        let wanted = filter
+            .below
             .as_deref()
-            .is_none_or(|here| Path::new(&entry.cwd).starts_with(here))
-            && args
+            .is_none_or(|below| Path::new(&entry.cwd).starts_with(below))
+            && filter
                 .name
                 .as_ref()
                 .is_none_or(|name| entry.name.as_ref() == Some(name))
-            && (args.state.is_empty() || args.state.contains(&entry.filter_state));
+            && (filter.states.is_empty() || filter.states.contains(&entry.filter_state));
         if wanted {
             jobs.push(entry);
         }
@@ -103,18 +134,9 @@ pub(crate) fn ls(args: &LsArgs) -> Result<u8, Failure> {
             .cmp(&a.created_unix_ms)
             .then_with(|| b.id.cmp(&a.id))
     });
-    let limit = if args.all { usize::MAX } else { args.limit };
-    let more = jobs.len().saturating_sub(limit);
-    jobs.truncate(limit);
-    let reply = Reply { v: 1, jobs, more };
-    let mut out = io::stdout().lock();
-    if args.json {
-        serde_json::to_writer(&mut out, &reply)?;
-        writeln!(out)?;
-    } else {
-        print_table(&mut out, &reply, now)?;
-    }
-    Ok(crate::exit::SUCCESS)
+    let more = jobs.len().saturating_sub(filter.limit);
+    jobs.truncate(filter.limit);
+    Ok(Reply { v: 1, jobs, more })
 }
 
 fn entry(dir: &JobDir, now: u64) -> Result<Entry, Failure> {

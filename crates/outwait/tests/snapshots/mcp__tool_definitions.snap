@@ -1,0 +1,295 @@
+---
+source: crates/outwait/tests/mcp.rs
+expression: "serde_json::to_string_pretty(&tools).unwrap()"
+---
+[
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Start a command in the background and return its job id at once, or wait for it first. The output is recorded in full. The job keeps running when this call ends or is cancelled.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "The program and its arguments, for example [\"cargo\", \"test\"]. No shell is involved; for pipes or `&&` use [\"sh\", \"-c\", \"...\"].",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "cwd": {
+          "description": "Absolute path of the directory to run in. Give it: the default is wherever this server was started.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables to set for the command.",
+          "type": "object"
+        },
+        "fail_on": {
+          "description": "Regular expression: return when a line matches, as a failure (`fired`: `fail_match`).",
+          "type": "string"
+        },
+        "io": {
+          "description": "`hybrid` (default): stdout is a terminal, stderr a pipe. `pty`: one terminal for everything. `pipes`: no terminal.",
+          "enum": [
+            "hybrid",
+            "pty",
+            "pipes"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ...",
+          "type": "string"
+        },
+        "reap_s": {
+          "description": "Stop processes the command leaves behind, this many seconds after it exits.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "stall_s": {
+          "description": "Return when the job has written nothing for this many seconds (`fired`: `stall`).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "tail": {
+          "description": "How many of the last lines of output to include. Default 10.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeout_s": {
+          "description": "Return after this many seconds, leaving the job running (`fired`: `timeout`). Default 50. Keep it below your client's limit for a tool call.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "until": {
+          "description": "Regular expression: return when a line of output matches (`fired`: `match`).",
+          "type": "string"
+        },
+        "wait": {
+          "description": "Wait for the command to exit, up to `timeout_s`, and report as `wait` does. `until`, `fail_on` and `stall_s` wait too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    "name": "run"
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Wait until a job's command exits, or a condition holds, and report. `fired` says why it returned; `exit_code`, `elapsed_s`, `tail` (the last lines) and `warnings` say how the job is doing. On `timeout` or `stall` the job is still running: call `wait` again, or `kill`. After a stall, `likely_prompt` means it waits for input, which it can't get.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "fail_on": {
+          "description": "Regular expression: return when a line matches, as a failure (`fired`: `fail_match`).",
+          "type": "string"
+        },
+        "id": {
+          "description": "Job id, or a name for that name's newest job.",
+          "type": "string"
+        },
+        "since": {
+          "description": "Match output from this cursor on, for example `match.cursor` of an earlier reply. Default 0, the start.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stall_s": {
+          "description": "Return when the job has written nothing for this many seconds (`fired`: `stall`).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "tail": {
+          "description": "How many of the last lines of output to include. Default 10.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeout_s": {
+          "description": "Return after this many seconds, leaving the job running (`fired`: `timeout`). Default 50. Keep it below your client's limit for a tool call.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "until": {
+          "description": "Regular expression: return when a line of output matches (`fired`: `match`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "wait"
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read or search a job's output, without colors and with progress bars in their final state. Without `head` or `tail` it starts at `since`; when `truncated`, continue from `cursor`.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "description": "With `grep`: also return this many lines before and after each match.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "grep": {
+          "description": "Regular expression: only lines that match. Start with `(?i)` to ignore case.",
+          "type": "string"
+        },
+        "head": {
+          "description": "Only the first lines, or with `grep` the first matches.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Job id, or a name for that name's newest job.",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "Return at most about this much output. Default 16384; 0 for no limit.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Start at this cursor, from an earlier reply. Default 0, the start.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stream": {
+          "description": "Which output to return. Default `both`.",
+          "enum": [
+            "out",
+            "err",
+            "both"
+          ],
+          "type": "string"
+        },
+        "tail": {
+          "description": "Only the last lines, or with `grep` the last matches.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "read"
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Report a job's state, exit code, sizes and timings, without its output.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Job id, or a name for that name's newest job.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "status"
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List jobs, newest first, including finished ones and jobs started elsewhere.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "below": {
+          "description": "Only jobs started in this directory (an absolute path) or below it.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Return at most this many. Default 20; `more` counts the rest.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Only jobs with this name.",
+          "type": "string"
+        },
+        "states": {
+          "description": "Only jobs in these states. `draining`: the command exited but left processes or output open.",
+          "items": {
+            "enum": [
+              "starting",
+              "running",
+              "draining",
+              "exited",
+              "lost"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Stop every process of a job: the command, or what it left behind after exiting.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "grace_s": {
+          "description": "Seconds to wait after the first signal before SIGKILL. Default 10.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "id": {
+          "description": "Job id, or a name for that name's newest job.",
+          "type": "string"
+        },
+        "signal": {
+          "description": "First signal. Default `TERM`.",
+          "enum": [
+            "TERM",
+            "INT",
+            "HUP",
+            "KILL"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "kill"
+  }
+]

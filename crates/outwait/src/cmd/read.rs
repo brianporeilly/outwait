@@ -4,10 +4,10 @@ use std::io::Write;
 
 use clap::{Args, ValueEnum};
 use outwait_core::job::{Event, JobDir, files};
-use outwait_core::search::{self, Hit, Query};
-use outwait_core::view::{self, Line, Range, Streams};
+use outwait_core::search::{self, Found, Hit, Query};
+use outwait_core::view::{self, Line, Range, Read, Streams};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Failure;
 use crate::display::{ColorChoice, MAX_LINE_CHARS, Render, Stamper, TsChoice};
@@ -69,7 +69,8 @@ pub(crate) struct ReadArgs {
 }
 
 /// `--stream`: which output to show.
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum StreamArg {
     Out,
     Err,
@@ -86,14 +87,32 @@ impl StreamArg {
     }
 }
 
+/// The JSON reply without `--grep`.
 #[derive(Debug, Serialize)]
-struct Reply<'a> {
+pub(crate) struct Reply {
     v: u32,
-    id: &'a str,
+    id: String,
     lines: Vec<JsonLine>,
     cursor: u64,
     truncated: bool,
     omitted_bytes: u64,
+}
+
+impl Reply {
+    pub(crate) fn new(id: String, read: &Read, render: &Render) -> Self {
+        Self {
+            v: 1,
+            id,
+            lines: read
+                .lines
+                .iter()
+                .map(|line| JsonLine::new(line, render))
+                .collect(),
+            cursor: read.next,
+            truncated: read.truncated,
+            omitted_bytes: read.omitted_bytes,
+        }
+    }
 }
 
 pub(crate) fn read(args: &ReadArgs) -> Result<u8, Failure> {
@@ -113,25 +132,13 @@ pub(crate) fn read(args: &ReadArgs) -> Result<u8, Failure> {
         query.range = range;
         query.streams = streams;
         query.max_bytes = max_bytes;
-        return grep(args, &dir, &id, &query);
+        return grep(args, &dir, id, &query);
     }
     let read = view::read(&dir.file(files::LOG), args.since, range, streams, max_bytes)?;
     let render = Render::new(args.raw, args.color.resolve(args.json), args.max_line);
     let mut out = std::io::stdout().lock();
     if args.json {
-        let reply = Reply {
-            v: 1,
-            id: &id,
-            lines: read
-                .lines
-                .iter()
-                .map(|line| JsonLine::new(line, &render))
-                .collect(),
-            cursor: read.next,
-            truncated: read.truncated,
-            omitted_bytes: read.omitted_bytes,
-        };
-        serde_json::to_writer(&mut out, &reply)?;
+        serde_json::to_writer(&mut out, &Reply::new(id, &read, &render))?;
         writeln!(out)?;
         return Ok(crate::exit::SUCCESS);
     }
@@ -185,9 +192,9 @@ fn print_line(
 
 /// The JSON reply with `--grep`.
 #[derive(Debug, Serialize)]
-struct GrepReply<'a> {
+pub(crate) struct GrepReply {
     v: u32,
-    id: &'a str,
+    id: String,
     lines: Vec<GrepLine>,
     matches: usize,
     cursor: u64,
@@ -204,30 +211,38 @@ struct GrepLine {
     matched: bool,
 }
 
-/// `read --grep`.
-fn grep(args: &ReadArgs, dir: &JobDir, id: &str, query: &Query) -> Result<u8, Failure> {
-    let found = search::search(&dir.file(files::LOG), args.since, query)?;
-    let render = Render::new(args.raw, args.color.resolve(args.json), args.max_line);
-    let matches = found.hits.iter().filter(|hit| hit.matched).count();
-    let mut out = std::io::stdout().lock();
-    if args.json {
-        let reply = GrepReply {
+impl GrepReply {
+    pub(crate) fn new(id: String, found: &Found, render: &Render) -> Self {
+        Self {
             v: 1,
             id,
             lines: found
                 .hits
                 .iter()
                 .map(|hit| GrepLine {
-                    line: JsonLine::new(&hit.line, &render),
+                    line: JsonLine::new(&hit.line, render),
                     matched: hit.matched,
                 })
                 .collect(),
-            matches,
+            matches: count_matches(found),
             cursor: found.next,
             truncated: found.truncated,
             omitted_bytes: found.omitted_bytes,
-        };
-        serde_json::to_writer(&mut out, &reply)?;
+        }
+    }
+}
+
+fn count_matches(found: &Found) -> usize {
+    found.hits.iter().filter(|hit| hit.matched).count()
+}
+
+/// `read --grep`.
+fn grep(args: &ReadArgs, dir: &JobDir, id: String, query: &Query) -> Result<u8, Failure> {
+    let found = search::search(&dir.file(files::LOG), args.since, query)?;
+    let render = Render::new(args.raw, args.color.resolve(args.json), args.max_line);
+    let mut out = std::io::stdout().lock();
+    if args.json {
+        serde_json::to_writer(&mut out, &GrepReply::new(id, &found, &render))?;
         writeln!(out)?;
         return Ok(crate::exit::SUCCESS);
     }
@@ -243,7 +258,7 @@ fn grep(args: &ReadArgs, dir: &JobDir, id: &str, query: &Query) -> Result<u8, Fa
         previous = Some(hit);
     }
     let mut err = std::io::stderr().lock();
-    if matches == 0 {
+    if count_matches(&found) == 0 {
         writeln!(err, "no lines match")?;
     }
     if found.omitted_bytes > 0 {

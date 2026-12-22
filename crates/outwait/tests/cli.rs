@@ -68,7 +68,9 @@ fn no_arguments_prints_help() {
 /// Each subcommand's help is part of the CLI contract.
 #[test]
 fn subcommand_help() {
-    for command in ["run", "wait", "status", "read", "watch", "kill", "ls", "gc"] {
+    for command in [
+        "run", "wait", "status", "read", "watch", "kill", "ls", "gc", "mcp",
+    ] {
         let (code, stdout, stderr) = run("outwait", &[command, "--help"]);
         assert_eq!((code, stderr.as_str()), (0, ""), "{command}");
         insta::assert_snapshot!(format!("help_{command}"), stdout);
