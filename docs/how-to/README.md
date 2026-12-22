@@ -8,6 +8,7 @@ Task-oriented steps for a reader who knows what they want to do.
 - [Add a CI check](add-a-ci-check.md)
 - [Update the Rust toolchain](update-the-toolchain.md)
 - [Record a decision](record-a-decision.md)
+- [Release a new version](release.md)
 
 ## Using outwait
 

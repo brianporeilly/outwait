@@ -11,7 +11,7 @@ default:
 check: meta fmt-check lint test doc deny
 
 # Non-Rust checks: spelling, markdown, links, docs index, agent files, workflows
-meta: typos md links docs-index agent-files actions renovate commit-title-tests
+meta: typos md links docs-index agent-files actions renovate commit-title-tests release-script-tests
 
 # Spell check
 typos:
@@ -50,6 +50,14 @@ commit-title TITLE:
 # Tests for the commit title checker
 commit-title-tests:
     scripts/test-check-commit-title.sh
+
+# Tests for the release scripts
+release-script-tests:
+    scripts/test-release-scripts.sh
+
+# Set the version and date the changelog for a release PR, e.g. just prepare-release 0.2.0
+prepare-release VERSION:
+    scripts/prepare-release.sh {{ quote(VERSION) }}
 
 # Install the optional commit-msg hook that checks commit subjects
 hooks:
