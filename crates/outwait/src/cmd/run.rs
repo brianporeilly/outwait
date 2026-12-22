@@ -26,6 +26,10 @@ pub(crate) struct RunArgs {
     /// Name the job; its id becomes NAME-1, NAME-2, ...
     #[arg(long)]
     name: Option<String>,
+    /// Tag the job, to find it with `ls --tag` and `kill --tag` (repeat, or separate with commas).
+    /// Tags in `OUTWAIT_TAGS` are added.
+    #[arg(long, value_name = "TAG", value_delimiter = ',', value_parser = super::parse_tag)]
+    tag: Vec<String>,
     /// Set a variable for the command (repeatable).
     #[arg(long = "env", value_name = "KEY=VALUE", value_parser = parse_env)]
     env: Vec<(OsString, OsString)>,
@@ -130,11 +134,33 @@ pub(crate) struct Reply {
     dir: PathBuf,
 }
 
-/// Starts a job. If its command can't be started, the job records that; when `waits`, that isn't
+/// Tags every job started with it in the environment, separated by commas.
+const TAGS_VARIABLE: &str = "OUTWAIT_TAGS";
+
+/// The tags in [`TAGS_VARIABLE`].
+fn inherited_tags() -> Result<Vec<String>, Failure> {
+    let value = std::env::var_os(TAGS_VARIABLE).unwrap_or_default();
+    let value = value.to_string_lossy();
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(|tag| {
+            super::parse_tag(tag).map_err(|error| {
+                let mut failure = Failure::from(error);
+                failure.message = format!("{TAGS_VARIABLE}: {}", failure.message);
+                failure
+            })
+        })
+        .collect()
+}
+
+/// Starts a job, with the tags in the environment added to its own. If its command can't be started, the job records that; when `waits`, that isn't
 /// an error (and there is no reply), because the wait reports it like any other exit.
-pub(crate) fn start(spec: &JobSpec, waits: bool) -> Result<(JobDir, Option<Reply>), Failure> {
+pub(crate) fn start(mut spec: JobSpec, waits: bool) -> Result<(JobDir, Option<Reply>), Failure> {
+    spec.tags.extend(inherited_tags()?);
     let state = job::state_dir()?;
-    match job::start(&state, spec, &std::env::current_exe()?) {
+    match job::start(&state, &spec, &std::env::current_exe()?) {
         Ok(started) => {
             // Reaps the supervisor when the job ends, for a caller that lives on (`outwait mcp`).
             let mut supervisor = started.supervisor;
@@ -160,6 +186,7 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
     };
     let mut spec = JobSpec::new(args.command, cwd);
     spec.name = args.name;
+    spec.tags = args.tag.into_iter().collect();
     spec.env = args.env;
     spec.reap = args.reap;
     spec.io = args.io.into();
@@ -171,7 +198,7 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
         };
     }
     let waits = args.wait || args.wait_options.has_condition();
-    let (dir, reply) = start(&spec, waits)?;
+    let (dir, reply) = start(spec, waits)?;
     let reply = match reply {
         Some(reply) if !waits => reply,
         _ => return wait_and_report(&dir, &args.wait_options, 0, args.json),

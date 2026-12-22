@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::JobError;
 use super::fsutil;
 
-/// Longest accepted `--name`.
+/// Longest accepted `--name` or `--tag`.
 pub const MAX_NAME_LEN: usize = 64;
 
 /// Characters of random ids: lowercase letters and digits, without `i`, `l`, `o` and `u`.
@@ -22,17 +22,33 @@ const RANDOM_ID_LEN: usize = 8;
 ///
 /// [`JobError::InvalidName`].
 pub fn validate_name(name: &str) -> Result<(), JobError> {
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if valid {
+    if well_formed(name) {
         Ok(())
     } else {
         Err(JobError::InvalidName { name: name.into() })
     }
+}
+
+/// Checks a tag, which follows the rules of [`validate_name`].
+///
+/// # Errors
+///
+/// [`JobError::InvalidTag`].
+pub fn validate_tag(tag: &str) -> Result<(), JobError> {
+    if well_formed(tag) {
+        Ok(())
+    } else {
+        Err(JobError::InvalidTag { tag: tag.into() })
+    }
+}
+
+fn well_formed(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
 /// Creates a new, empty job directory in `jobs` and returns its id and path.

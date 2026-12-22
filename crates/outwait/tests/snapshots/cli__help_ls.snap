@@ -13,6 +13,9 @@ Options:
       --name <NAME>
           Only jobs with this name
 
+      --tag <TAG>
+          Only jobs with this tag
+
       --state <STATE>
           Only jobs in these states (repeat, or separate with commas)
 

@@ -42,7 +42,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
   changing one bumps it.
 - **Errors** print `outwait: MESSAGE` on stderr, or with `--json` an object on stdout:
   `{"v":1,"id":"…","error":{"code":"…","message":"…"}}` (`id` only when the job is known).
-  Codes are stable, for example `job_not_found`, `invalid_name`, `spawn_failed`,
+  Codes are stable, for example `job_not_found`, `invalid_name`, `invalid_tag`, `spawn_failed`,
   `process_list_failed`, `io`, and `invalid_arguments` from the [MCP tools](mcp.md).
 - **Warnings** (human mode) go to stderr as `warning: …`; with `--json` they are in `"warnings"` where the reply
   has that field.
@@ -52,6 +52,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
 | Variable | Effect |
 | --- | --- |
 | `OUTWAIT_DIR` | The state directory, where jobs live ([job directory](job-directory.md#location)). |
+| `OUTWAIT_TAGS` | Tags for every job started with it, separated by commas, on top of `run --tag`. Commands started by a job inherit it. |
 | `OUTWAIT_POLL` | `1`: notice new output by polling instead of inotify (Linux) or kqueue (macOS). For network file systems, where file events may not arrive. |
 | `OUTWAIT_LOG` | Diagnostic logging on stderr, in `RUST_LOG` syntax (for example `debug`). |
 | `NO_COLOR`, `CLICOLOR_FORCE` | Turn colors off or on for `--color auto`. |
@@ -83,6 +84,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | Flag | Meaning |
 | --- | --- |
 | `--name NAME` | Ids become `NAME-1`, `NAME-2`, … Letters, digits, `.`, `_` and `-`. |
+| `--tag TAG,…` | Tag the job, to find it with `ls --tag` and `kill --tag`. Repeat the flag or separate with commas; the same characters as in a name. Tags in `OUTWAIT_TAGS` are added. |
 | `--env KEY=VALUE` | Set a variable for the command; repeatable. The rest of the environment is inherited. |
 | `--cwd DIR` | Working directory for the command. Default: the current one. |
 | `--io hybrid\|pty\|pipes` | How the command is connected; see [I/O modes](#io-modes). Default `hybrid`. |
@@ -374,6 +376,23 @@ Human output: `build-1: sent TERM to 3 processes; 1 needed SIGKILL`, or
 
 Exits with 1 if `remaining` is not empty.
 
+`ow kill --tag TAG` stops every job with that tag, side by side, including what finished ones left
+behind. Human output is a line per job that had something to stop, or `nothing to stop with tag TAG`.
+JSON:
+
+```json
+{"v":1,"tag":"session-42","jobs":[{"id":"build-1","signal":"TERM","signalled":[41207],"escalated":[],
+  "remaining":[]}],"failed":[],"lost":[]}
+```
+
+- **`jobs`**: the jobs that had something to stop, as above.
+- **`failed`**: jobs it couldn't stop, as `{"id":…,"error":{"code":…,"message":…}}`; it exits with 125.
+- **`lost`**: lost jobs, which are left alone. With their supervisor gone, only a process id is left to
+  find them by, and another process may have it by now. `ow kill ID` stops one.
+
+It exits with 0 if there was nothing to stop, and with 1 if any `remaining` is not empty. A job that
+starts while it runs may be missed, so first stop whatever starts jobs.
+
 ## `ow ls`
 
 Lists jobs, newest first.
@@ -382,6 +401,7 @@ Lists jobs, newest first.
 | --- | --- |
 | `--here` | Only jobs started in the current directory or below it. |
 | `--name NAME` | Only jobs with this name. |
+| `--tag TAG` | Only jobs with this tag. |
 | `--state STATE,…` | Only jobs in these states: `starting`, `running`, `draining` (the command exited; leftover processes or output are still open), `exited` (and drained), `lost`. Repeat the flag or separate with commas. |
 | `--limit N` | Show at most N jobs. Default 20; a note on stderr says how many more there are. |
 | `--all` | Show every job. |
@@ -391,7 +411,7 @@ start), how long ago it started, how long it ran, its size on disk and its comma
 characters. With no jobs, `no jobs` goes to stderr. JSON:
 
 ```json
-{"v":1,"jobs":[{"id":"build-2","name":"build","argv":["cargo","build"],"cwd":"/src/app",
+{"v":1,"jobs":[{"id":"build-2","name":"build","tags":[],"argv":["cargo","build"],"cwd":"/src/app",
   "state":"exited","draining":false,"exit_code":0,"signal":null,"killed":false,"error":null,
   "created_unix_ms":1797892353757,"elapsed_s":41.2,"disk_bytes":182733}],"more":0}
 ```
@@ -441,6 +461,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
   "v": 1,
   "id": "build-1",
   "name": "build",
+  "tags": ["session-42"],
   "argv": ["make", "-j8"],
   "cwd": "/src/project",
   "io": "hybrid",

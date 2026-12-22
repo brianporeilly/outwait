@@ -27,6 +27,7 @@ impl Client {
         let mut server = Command::new(env!("CARGO_BIN_EXE_ow"))
             .arg("mcp")
             .env("OUTWAIT_DIR", state.path())
+            .env("OUTWAIT_TAGS", "session")
             .current_dir(state.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -151,7 +152,7 @@ fn a_job_from_start_to_finish() {
     let steps = ["out:building", "err:FAILED a", "out:done", "exit:3"];
     let started = client.ok(
         "run",
-        &json!({ "command": command(&steps), "name": "build" }),
+        &json!({ "command": command(&steps), "name": "build", "tags": ["t"] }),
     );
     assert_eq!(started["id"], "build-1");
     assert_eq!(started["state"], "running");
@@ -178,6 +179,10 @@ fn a_job_from_start_to_finish() {
     );
     let here = client.ok("list", &json!({ "states": ["exited"], "name": "build" }));
     assert_eq!(here["jobs"][0]["id"], "build-1");
+    // The server's own tags are added.
+    assert_eq!(here["jobs"][0]["tags"], json!(["session", "t"]));
+    let tagged = client.ok("list", &json!({ "tag": "t" }));
+    assert_eq!(tagged["jobs"].as_array().unwrap().len(), 1);
     let elsewhere = client.ok("list", &json!({ "below": "/nowhere" }));
     assert_eq!(elsewhere["jobs"], json!([]));
 }

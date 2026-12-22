@@ -17,6 +17,7 @@ pub(crate) mod tree;
 mod tests;
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, BufReader};
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-pub use ids::{MAX_NAME_LEN, validate_name};
+pub use ids::{MAX_NAME_LEN, validate_name, validate_tag};
 pub use kill::{KillOptions, KillReport, Signal, kill};
 pub use records::{
     ColorEnv, ErrorInfo, Event, EventLine, ExitRecord, Handshake, IoMode, JOB_SCHEMA_VERSION,
@@ -101,6 +102,14 @@ pub enum JobError {
         /// The rejected name.
         name: String,
     },
+    /// A tag doesn't follow the rules of [`validate_tag`].
+    #[error(
+        "invalid tag `{tag}`: use 1 to {MAX_NAME_LEN} letters, digits, `_`, `.` or `-`, starting with a letter or digit"
+    )]
+    InvalidTag {
+        /// The rejected tag.
+        tag: String,
+    },
     /// The command to run is empty.
     #[error("no command to run")]
     EmptyCommand,
@@ -157,6 +166,7 @@ impl JobError {
             Self::Log(error) => error.code(),
             Self::NoStateDir => "no_state_dir",
             Self::InvalidName { .. } => "invalid_name",
+            Self::InvalidTag { .. } => "invalid_tag",
             Self::EmptyCommand => "empty_command",
             Self::NotUtf8 { .. } => "not_utf8",
             Self::AlreadySupervised { .. } => "already_supervised",
@@ -223,6 +233,8 @@ pub struct JobSpec {
     pub env: Vec<(OsString, OsString)>,
     /// Optional name; the id becomes `<name>-<n>`.
     pub name: Option<String>,
+    /// Tags to find the job by, among others with the same tag.
+    pub tags: BTreeSet<String>,
     /// Log segment size and cap.
     pub log: WriterOptions,
     /// With `Some`, stop processes the command leaves behind this long after it exits
@@ -246,6 +258,7 @@ impl JobSpec {
             cwd: cwd.into(),
             env: Vec::new(),
             name: None,
+            tags: BTreeSet::new(),
             log: WriterOptions::default(),
             reap: None,
             io: IoMode::default(),
@@ -461,7 +474,7 @@ pub fn find(state_dir: &Path, id_or_name: &str) -> Result<JobDir, JobError> {
 ///
 /// # Errors
 ///
-/// [`JobError::EmptyCommand`], [`JobError::InvalidName`], [`JobError::NotUtf8`] or
+/// [`JobError::EmptyCommand`], [`JobError::InvalidName`], [`JobError::InvalidTag`], [`JobError::NotUtf8`] or
 /// [`JobError::Io`].
 pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
     if spec.argv.is_empty() {
@@ -469,6 +482,9 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
     }
     if let Some(name) = &spec.name {
         validate_name(name)?;
+    }
+    for tag in &spec.tags {
+        validate_tag(tag)?;
     }
     let argv = spec
         .argv
@@ -495,6 +511,7 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
         v: JOB_SCHEMA_VERSION,
         id,
         name: spec.name.clone(),
+        tags: spec.tags.clone(),
         argv,
         cwd,
         env,

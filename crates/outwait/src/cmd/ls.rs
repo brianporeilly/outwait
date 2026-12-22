@@ -1,5 +1,6 @@
 //! `outwait ls`.
 
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,9 @@ pub(crate) struct LsArgs {
     /// Only jobs with this name.
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
+    /// Only jobs with this tag.
+    #[arg(long, value_name = "TAG", value_parser = super::parse_tag)]
+    tag: Option<String>,
     /// Only jobs in these states (repeat, or separate with commas).
     #[arg(long, value_enum, value_delimiter = ',', value_name = "STATE")]
     state: Vec<StateArg>,
@@ -50,6 +54,7 @@ pub(crate) enum StateArg {
 struct Entry {
     id: String,
     name: Option<String>,
+    tags: BTreeSet<String>,
     argv: Vec<String>,
     cwd: String,
     state: &'static str,
@@ -80,6 +85,7 @@ pub(crate) struct Filter {
     /// Only jobs started in this directory or below it.
     pub(crate) below: Option<PathBuf>,
     pub(crate) name: Option<String>,
+    pub(crate) tag: Option<String>,
     /// Any of these states; empty for all.
     pub(crate) states: Vec<StateArg>,
     pub(crate) limit: usize,
@@ -93,6 +99,7 @@ pub(crate) fn ls(args: &LsArgs) -> Result<u8, Failure> {
             None
         },
         name: args.name.clone(),
+        tag: args.tag.clone(),
         states: args.state.clone(),
         limit: if args.all { usize::MAX } else { args.limit },
     };
@@ -124,6 +131,10 @@ pub(crate) fn list(filter: &Filter, now: u64) -> Result<Reply, Failure> {
                 .name
                 .as_ref()
                 .is_none_or(|name| entry.name.as_ref() == Some(name))
+            && filter
+                .tag
+                .as_ref()
+                .is_none_or(|tag| entry.tags.contains(tag))
             && (filter.states.is_empty() || filter.states.contains(&entry.filter_state));
         if wanted {
             jobs.push(entry);
@@ -165,6 +176,7 @@ fn entry(dir: &JobDir, now: u64) -> Result<Entry, Failure> {
     Ok(Entry {
         id: meta.id,
         name: meta.name,
+        tags: meta.tags,
         argv: meta.argv,
         cwd: meta.cwd,
         state,

@@ -157,7 +157,7 @@ pub(crate) struct ErrorReply {
 }
 
 #[derive(Debug, serde::Serialize)]
-struct ErrorBody {
+pub(crate) struct ErrorBody {
     code: &'static str,
     message: String,
 }
@@ -176,11 +176,15 @@ impl Failure {
     fn into_reply(self) -> ErrorReply {
         ErrorReply {
             v: 1,
-            id: self.id,
-            error: ErrorBody {
-                code: self.code,
-                message: self.message,
-            },
+            id: self.id.clone(),
+            error: self.into_body(),
+        }
+    }
+
+    fn into_body(self) -> ErrorBody {
+        ErrorBody {
+            code: self.code,
+            message: self.message,
         }
     }
 

@@ -1,6 +1,6 @@
 //! The JSON files in a job directory. Each carries `"v"`, the job directory schema version.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitStatus;
 use std::time::Duration;
 
@@ -81,6 +81,9 @@ pub struct Meta {
     pub id: String,
     /// The `--name` the job was started with, if any.
     pub name: Option<String>,
+    /// The tags the job was started with, to find it by.
+    #[serde(default)]
+    pub tags: BTreeSet<String>,
     /// The command and its arguments.
     pub argv: Vec<String>,
     /// Absolute working directory of the command.
