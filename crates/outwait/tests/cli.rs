@@ -21,7 +21,10 @@ fn version() {
     let (code, stdout, stderr) = run("outwait", &["--version"]);
     assert_eq!(code, 0);
     assert_eq!(stderr, "");
-    insta::assert_snapshot!(stdout, @"outwait 0.0.0");
+    assert_eq!(
+        stdout.trim_end(),
+        concat!("outwait ", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[test]

@@ -11,10 +11,13 @@ ow read build --tail 50 --ts elapsed          # bounded, normalized view of the 
 ow run --until 'Listening on' -- cargo run    # start, return once ready, keep running
 ```
 
-**Status:** early. `run`, `wait` (for exit, `--until`, `--fail-on`, `--stall`, with a timeout),
-`status`, `read` (normalized or raw, with `--ts`), `watch`, `kill`, `ls` and `gc` work, with
-`--json`; see the [CLI reference](docs/reference/cli.md). To use it from an agent, see the
-[how-to guides](docs/how-to/README.md#using-outwait).
+**Install:** download a binary for Linux or macOS, or build it with Cargo:
+[install outwait](docs/how-to/install.md). To use it from an agent, see the
+[how-to guides](docs/how-to/README.md#using-outwait); every command and flag is in the
+[CLI reference](docs/reference/cli.md).
+
+**Status:** early. While the version is `0.y.z`, a new minor version can change flags, JSON output
+and files on disk.
 
 - [Design](docs/explanation/design.md)
 - [Documentation](docs/README.md)

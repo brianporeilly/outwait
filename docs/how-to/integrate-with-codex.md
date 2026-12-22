@@ -5,14 +5,7 @@ the output of builds, test suites and servers is kept.
 
 ## 1. Install `ow`
 
-There is no release yet; build it from the repository with a Rust toolchain:
-
-```sh
-cargo install --locked --git https://github.com/brianporeilly/outwait outwait
-```
-
-This installs `outwait` and `ow` into `~/.cargo/bin`. Make sure that directory is on the `PATH`
-Codex's shell sees.
+[Install outwait](install.md). Make sure the directory it's in is on the `PATH` Codex's shell sees.
 
 ## 2. Add the instructions
 

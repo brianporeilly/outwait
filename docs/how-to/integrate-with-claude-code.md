@@ -5,14 +5,7 @@ their output, don't block the conversation, and can be stopped cleanly.
 
 ## 1. Install `ow`
 
-There is no release yet; build it from the repository with a Rust toolchain:
-
-```sh
-cargo install --locked --git https://github.com/brianporeilly/outwait outwait
-```
-
-This installs `outwait` and its short name `ow` into `~/.cargo/bin`. Check that Claude Code's
-shell finds it: `ow --version`.
+[Install outwait](install.md), then check that Claude Code's shell finds it: `ow --version`.
 
 ## 2. Add the instructions
 

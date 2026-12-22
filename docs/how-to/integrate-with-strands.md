@@ -6,13 +6,8 @@ replies, so the agent sees exit codes, timings and bounded output instead of raw
 
 ## 1. Install `ow`
 
-There is no release yet; build it from the repository with a Rust toolchain:
-
-```sh
-cargo install --locked --git https://github.com/brianporeilly/outwait outwait
-```
-
-The process that runs the agent needs `ow` on its `PATH` (or use the full path below).
+[Install outwait](install.md). The process that runs the agent needs `ow` on its `PATH` (or use the
+full path below).
 
 ## 2. Define the tools
 
