@@ -25,6 +25,7 @@ Differences from the CLI:
 - **`cwd`** must be absolute. Without it, a job runs where the client started the server.
 - **Durations** are numbers of seconds.
 - **`timeout_s` defaults to 50**, under the 60 seconds after which common clients give up on a call.
+  [`ow mcp --wait-timeout`](cli.md#ow-mcp) changes the default.
 - **`max_bytes` defaults to 16384.** For `read` it counts output, before it is wrapped in JSON; for
   `wait` and `run` it counts the lines in their JSON form, as
   [`ow wait`](cli.md#output-in-the-report) does.

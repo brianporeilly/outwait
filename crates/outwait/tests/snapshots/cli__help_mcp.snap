@@ -4,7 +4,8 @@ expression: stdout
 ---
 Serve these commands to an agent as MCP tools, on stdin and stdout
 
-Usage: outwait mcp
+Usage: outwait mcp [OPTIONS]
 
 Options:
-  -h, --help  Print help
+      --wait-timeout <DURATION>  How long a wait lasts when the call doesn't set `timeout_s` [default: 50s]. Keep it below the client's limit for a tool call
+  -h, --help                     Print help

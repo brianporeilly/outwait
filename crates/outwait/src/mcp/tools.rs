@@ -24,11 +24,8 @@ use crate::cmd::{find, kill, ls, read, run};
 use crate::display::Render;
 use crate::report::{Report, TailLimit, now_unix_ms};
 
-/// How long a wait lasts by default: under the 60 seconds after which common clients give up on a
-/// tool call.
-const DEFAULT_TIMEOUT_S: f64 = 50.0;
 /// Longest duration accepted; far longer ones overflow the clock.
-const MAX_DURATION: Duration = Duration::from_hours(365 * 24);
+pub(super) const MAX_DURATION: Duration = Duration::from_hours(365 * 24);
 /// Lines of output in a wait's report by default.
 const DEFAULT_TAIL: usize = 10;
 /// Jobs `list` returns by default.
@@ -63,11 +60,17 @@ impl Tool {
             .find_map(|(known, tool)| (known == name).then_some(tool))
     }
 
-    /// Runs the tool and returns the `tools/call` result. Setting `cancel` ends a wait.
-    pub(super) fn call(self, arguments: Map<String, Value>, cancel: &Arc<AtomicBool>) -> Value {
+    /// Runs the tool and returns the `tools/call` result. A wait lasts `timeout` unless the arguments
+    /// say otherwise; setting `cancel` ends it.
+    pub(super) fn call(
+        self,
+        arguments: Map<String, Value>,
+        timeout: Duration,
+        cancel: &Arc<AtomicBool>,
+    ) -> Value {
         let result = match self {
-            Self::Run => parse(arguments).and_then(|input| run(input, cancel)),
-            Self::Wait => parse(arguments).and_then(|input| wait(&input, cancel)),
+            Self::Run => parse(arguments).and_then(|input| run(input, timeout, cancel)),
+            Self::Wait => parse(arguments).and_then(|input| wait(&input, timeout, cancel)),
             Self::Read => parse(arguments).and_then(|input| read(&input)),
             Self::Status => parse(arguments).and_then(|input| status(&input)),
             Self::List => parse(arguments).and_then(list),
@@ -138,7 +141,7 @@ struct RunInput {
     max_bytes: Option<usize>,
 }
 
-fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
+fn run(input: RunInput, timeout: Duration, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
     if input.command.is_empty() {
         return Err(Failure::invalid_arguments("`command` is empty"));
     }
@@ -181,7 +184,7 @@ fn run(input: RunInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
         ));
     }
     // Before the job starts, so a mistake in them doesn't leave one running.
-    let conditions = wait_options.conditions(cancel)?;
+    let conditions = wait_options.conditions(timeout, cancel)?;
 
     let argv: Vec<OsString> = input.command.into_iter().map(Into::into).collect();
     let mut spec = JobSpec::new(argv, cwd);
@@ -226,7 +229,11 @@ impl WaitInput {
         }
     }
 
-    fn conditions(&self, cancel: &Arc<AtomicBool>) -> Result<Conditions, Failure> {
+    fn conditions(
+        &self,
+        timeout: Duration,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Conditions, Failure> {
         Ok(Conditions {
             until: regex("until", self.until.as_deref())?,
             fail_on: regex("fail_on", self.fail_on.as_deref())?,
@@ -234,18 +241,18 @@ impl WaitInput {
                 .stall_s
                 .map(|value| seconds("stall_s", value))
                 .transpose()?,
-            timeout: Some(seconds(
-                "timeout_s",
-                self.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S),
-            )?),
+            timeout: Some(
+                self.timeout_s
+                    .map_or(Ok(timeout), |value| seconds("timeout_s", value))?,
+            ),
             since: self.since,
             cancel: Some(Arc::clone(cancel)),
         })
     }
 }
 
-fn wait(input: &WaitInput, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
-    let conditions = input.conditions(cancel)?;
+fn wait(input: &WaitInput, timeout: Duration, cancel: &Arc<AtomicBool>) -> Result<Value, Failure> {
+    let conditions = input.conditions(timeout, cancel)?;
     wait_on(&find(&input.id)?, &conditions, input.tail_limit())
 }
 
@@ -348,12 +355,12 @@ fn kill(input: &KillInput) -> Result<Value, Failure> {
     reply(&kill::stop(&find(&input.id)?, signal, grace)?)
 }
 
-/// The tools for `tools/list`.
-pub(super) fn definitions() -> Vec<Value> {
+/// The tools for `tools/list`; a wait lasts `timeout` by default.
+pub(super) fn definitions(timeout: Duration) -> Vec<Value> {
     TOOLS
         .into_iter()
         .map(|(name, tool)| {
-            let (description, properties, required) = tool.describe();
+            let (description, properties, required) = tool.describe(timeout);
             json!({
                 "name": name,
                 "description": description,
@@ -395,12 +402,12 @@ fn job_id() -> Value {
 }
 
 /// The parameters that `run` and `wait` share.
-fn wait_properties() -> Map<String, Value> {
+fn wait_properties(timeout: Duration) -> Map<String, Value> {
     let properties = json!({
         "until": text("Regular expression: return when a line of output matches (`fired`: `match`)."),
         "fail_on": text("Regular expression: return when a line matches, as a failure (`fired`: `fail_match`)."),
         "stall_s": duration("Return when the job has written nothing for this many seconds (`fired`: `stall`)."),
-        "timeout_s": duration("Return after this many seconds, leaving the job running (`fired`: `timeout`). Default 50. Keep it below your client's limit for a tool call."),
+        "timeout_s": duration(&format!("Return after this many seconds, leaving the job running (`fired`: `timeout`). Default {}. Keep it below your client's limit for a tool call.", timeout.as_secs_f64())),
         "tail": count("How many of the last lines of output to include. Default 10. Use a large number for all output that fits `max_bytes`."),
         "max_bytes": count("Include at most about this much output, leaving out the oldest lines (`tail_truncated`). Default 16384; 0 for no limit."),
     });
@@ -411,8 +418,8 @@ fn wait_properties() -> Map<String, Value> {
 }
 
 /// The parameters of `run`.
-fn run_properties() -> Map<String, Value> {
-    let mut properties = wait_properties();
+fn run_properties(timeout: Duration) -> Map<String, Value> {
+    let mut properties = wait_properties(timeout);
     properties.extend([
         ("command".to_owned(), json!({
             "type": "array",
@@ -448,15 +455,15 @@ fn run_properties() -> Map<String, Value> {
 
 impl Tool {
     /// The description, the parameters' schemas and the required parameters.
-    fn describe(self) -> (&'static str, Value, &'static [&'static str]) {
+    fn describe(self, timeout: Duration) -> (&'static str, Value, &'static [&'static str]) {
         match self {
             Self::Run => (
                 "Start a command in the background and return its job id at once, or wait for it first. The output is recorded in full. The job keeps running when this call ends or is cancelled.",
-                Value::Object(run_properties()),
+                Value::Object(run_properties(timeout)),
                 &["command"],
             ),
             Self::Wait => {
-                let mut properties = wait_properties();
+                let mut properties = wait_properties(timeout);
                 properties.extend([
                     ("id".to_owned(), job_id()),
                     ("since".to_owned(), count("Match output from this cursor on, for example `match.cursor` of an earlier reply. Default 0, the start.")),
@@ -534,7 +541,7 @@ mod tests {
     fn schemas_list_exactly_the_accepted_arguments() {
         for (name, tool) in TOOLS {
             let unknown = Map::from_iter([("?".to_owned(), Value::Null)]);
-            let result = tool.call(unknown, &Arc::default());
+            let result = tool.call(unknown, Duration::ZERO, &Arc::default());
             let message = result["structuredContent"]["error"]["message"]
                 .as_str()
                 .unwrap();
@@ -542,7 +549,7 @@ mod tests {
             let (_, expected) = message.split_once("expected").unwrap();
             let accepted: BTreeSet<&str> = expected.split('`').skip(1).step_by(2).collect();
 
-            let (_, properties, required) = tool.describe();
+            let (_, properties, required) = tool.describe(Duration::ZERO);
             let described: BTreeSet<&str> = properties
                 .as_object()
                 .unwrap()

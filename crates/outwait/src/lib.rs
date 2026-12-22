@@ -31,6 +31,7 @@ use cmd::status::StatusArgs;
 use cmd::suggest::SuggestArgs;
 use cmd::wait::WaitArgs;
 use cmd::watch::WatchArgs;
+use mcp::McpArgs;
 
 /// Environment variable that controls diagnostic logging (same syntax as `RUST_LOG`).
 const LOG_ENV: &str = "OUTWAIT_LOG";
@@ -80,8 +81,7 @@ enum Command {
     Ls(LsArgs),
     Gc(GcArgs),
     Suggest(SuggestArgs),
-    /// Serve these commands to an agent as MCP tools, on stdin and stdout.
-    Mcp,
+    Mcp(McpArgs),
     /// Supervise a job directory. Internal: `outwait run` starts this; don't run it yourself.
     #[command(name = "__supervise", hide = true)]
     Supervise {
@@ -238,7 +238,7 @@ pub fn main() -> ExitCode {
         Some(Command::Ls(args)) => (args.json, cmd::ls::ls(&args)),
         Some(Command::Gc(args)) => (args.json, cmd::gc::gc(&args)),
         Some(Command::Suggest(args)) => (args.json, cmd::suggest::run(args)),
-        Some(Command::Mcp) => (false, Ok(mcp::serve())),
+        Some(Command::Mcp(args)) => (false, Ok(mcp::serve(&args))),
     };
     match result {
         Ok(code) => ExitCode::from(code),
