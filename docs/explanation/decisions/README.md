@@ -27,3 +27,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0019](0019-the-hook-refuses-only-what-can-be-followed.md) | The hook refuses only what can be followed | Accepted |
 | [0020](0020-wait-for-what-ow-did-not-start.md) | `ow wait` can wait for what `ow` didn't start | Accepted |
 | [0021](0021-refuse-loops-that-ow-wait-replaces.md) | The hook refuses loops that `ow wait` replaces | Accepted |
+| [0022](0022-suggest-writes-the-line-to-run.md) | `ow suggest` writes the line to run instead | Accepted |

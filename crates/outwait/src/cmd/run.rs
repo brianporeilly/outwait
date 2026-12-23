@@ -63,6 +63,9 @@ pub(crate) struct RunArgs {
     wait: bool,
     #[command(flatten)]
     wait_options: WaitOptions,
+    /// Leave out the hint on stderr, so that only the job id is printed.
+    #[arg(long)]
+    quiet: bool,
     /// Print one JSON object.
     #[arg(long)]
     pub(crate) json: bool,
@@ -209,12 +212,14 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
         writeln!(out)?;
     } else {
         writeln!(out, "{}", reply.id)?;
-        writeln!(
-            std::io::stderr(),
-            "started {id} (pid {pid}); `ow wait {id}` waits for it, `ow read {id}` shows its output",
-            id = reply.id,
-            pid = reply.pid
-        )?;
+        if !args.quiet {
+            writeln!(
+                std::io::stderr(),
+                "started {id} (pid {pid}); `ow wait {id}` waits for it, `ow read {id}` shows its output",
+                id = reply.id,
+                pid = reply.pid
+            )?;
+        }
     }
     Ok(crate::exit::SUCCESS)
 }

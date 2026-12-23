@@ -12,11 +12,17 @@ All notable changes to this project are documented here. The format follows
   before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it acts as an agent's
   pre-tool-use hook and refuses the lines that have a replacement. For a loop that waits for a line in a file
   or for a process, that is the `ow wait` that does the same.
+  `--json` has the whole line with these replacements, for a harness to run (`line`).
+- `ow run --quiet` leaves out the hint on stderr.
 - `ow mcp --wait-timeout DURATION` sets how long a wait lasts when the call doesn't say.
 - `ow wait --pid PID...` and `ow wait --file FILE` wait for something that `ow` didn't start: for processes to
   end, for a line in a file (`--until`, `--fail-on`), or for a file to have content.
 - `usage` in job reports: the peak memory of all the job's processes together, and the CPU time. `exit.json`
   and the `exited` event have it too.
+
+### Fixed
+
+- `ow read` no longer reports a broken pipe when its reader stops early, as in `ow read build | head`.
 
 ## [0.2.0] - 2026-12-22
 

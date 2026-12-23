@@ -98,6 +98,8 @@ pub(crate) struct Failure {
     exit: u8,
     /// The job concerned, when there is one.
     id: Option<String>,
+    /// Whoever reads the output has stopped, as `head` does.
+    unread: bool,
 }
 
 impl From<JobError> for Failure {
@@ -112,6 +114,7 @@ impl From<JobError> for Failure {
             message: error.to_string(),
             exit,
             id,
+            unread: false,
         }
     }
 }
@@ -134,6 +137,7 @@ impl From<LogError> for Failure {
             message: error.to_string(),
             exit: exit::FAILURE,
             id: None,
+            unread: false,
         }
     }
 }
@@ -145,6 +149,7 @@ impl From<io::Error> for Failure {
             message: error.to_string(),
             exit: exit::FAILURE,
             id: None,
+            unread: error.kind() == io::ErrorKind::BrokenPipe,
         }
     }
 }
@@ -178,6 +183,7 @@ impl Failure {
             message: message.into(),
             exit: exit::FAILURE,
             id: None,
+            unread: false,
         }
     }
 
@@ -232,7 +238,13 @@ pub fn main() -> ExitCode {
         Some(Command::Run(args)) => (args.json, cmd::run::run(args)),
         Some(Command::Wait(args)) => (args.json, cmd::wait::wait(&args)),
         Some(Command::Status(args)) => (args.json, cmd::status::status(&args)),
-        Some(Command::Read(args)) => (args.json, cmd::read::read(&args)),
+        Some(Command::Read(args)) => (
+            args.json,
+            cmd::read::read(&args).or_else(|failure| {
+                // `ow read x | head` has shown all that was asked for.
+                failure.unread.then_some(exit::SUCCESS).ok_or(failure)
+            }),
+        ),
         Some(Command::Watch(args)) => (args.json, cmd::watch::watch(&args)),
         Some(Command::Kill(args)) => (args.json, cmd::kill::kill(&args)),
         Some(Command::Ls(args)) => (args.json, cmd::ls::ls(&args)),

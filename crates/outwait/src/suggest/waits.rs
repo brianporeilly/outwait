@@ -32,15 +32,15 @@ enum End {
 
 /// Translates a loop: its items from its start to before its end.
 pub(super) fn translate(items: &[Item]) -> Option<Wait> {
-    let (Item::Loop(kind), items) = items.split_first()? else {
+    let (Item::Loop(kind, _), items) = items.split_first()? else {
         return None;
     };
     let simple = |item: &Item| match item {
-        Item::Loop(_)
+        Item::Loop(..)
         | Item::LoopEnd
         | Item::Background
         | Item::SubshellStart
-        | Item::SubshellEnd(_) => false,
+        | Item::SubshellEnd(..) => false,
         // A variable may hold what a check found.
         Item::Pipeline(pipeline) => !pipeline
             .iter()
@@ -470,7 +470,7 @@ mod tests {
         let items = parse(line).expect("a line that can be read");
         let start = items
             .iter()
-            .position(|item| matches!(item, Item::Loop(_)))?;
+            .position(|item| matches!(item, Item::Loop(..)))?;
         let end = items.iter().rposition(|item| *item == Item::LoopEnd)?;
         translate(&items[start..end])
     }

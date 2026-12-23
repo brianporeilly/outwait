@@ -25,5 +25,6 @@ Options:
       --timeout <DURATION|none>  Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
       --tail <N|all>             How many of the last lines of output to include, or `all` [default: 10]
       --max-bytes <SIZE>         Include at most about this much output, leaving out the oldest lines; 0 for no limit [default: 16K]
+      --quiet                    Leave out the hint on stderr, so that only the job id is printed
       --json                     Print one JSON object
   -h, --help                     Print help
