@@ -1,10 +1,12 @@
 //! `outwait wait`.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Args;
 use outwait_core::job::JobDir;
+use outwait_core::view::Tail;
 use outwait_core::wait::{self, Conditions, Fired, Outcome};
 use regex::Regex;
 
@@ -79,6 +81,22 @@ impl WaitOptions {
     pub(crate) fn has_condition(&self) -> bool {
         self.until.is_some() || self.fail_on.is_some() || self.stall.is_some()
     }
+
+    fn conditions(&self, since: u64) -> Conditions {
+        let timeout = match self.timeout {
+            Some(Timeout::Never) => None,
+            Some(Timeout::After(timeout)) => Some(timeout),
+            None => Some(DEFAULT_TIMEOUT),
+        };
+        Conditions {
+            until: self.until.clone(),
+            fail_on: self.fail_on.clone(),
+            stall: self.stall,
+            timeout,
+            since,
+            cancel: None,
+        }
+    }
 }
 
 /// Wait until a job's command exits, or a condition holds, then report.
@@ -88,13 +106,26 @@ impl WaitOptions {
 /// Lines are matched as `read` shows them, without color, from `--since` on. Exits with the
 /// command's exit code (128+N if signal N ended it, 127 if it couldn't start), 0 for `--until`,
 /// 1 for `--fail-on`, 124 for a stall or timeout and 125 if outwait failed.
+///
+/// `--pid` and `--file` wait for something that `ow run` didn't start: for processes to end, or for
+/// a line in a file. The exit code of such a process can't be known; prefer `ow run`.
 #[derive(Debug, Args)]
 pub(crate) struct WaitArgs {
     /// Job id, or a name for that name's latest job.
-    id: String,
+    #[arg(required_unless_present_any = ["pid", "file"], conflicts_with_all = ["pid", "file"])]
+    id: Option<String>,
+    /// Wait until none of these processes runs, for example `--pid $(pgrep -f 'make test')`. With
+    /// `--file` and `--until`, exits with 1 if they end before a line matches.
+    #[arg(long, value_name = "PID", num_args = 0..)]
+    pid: Option<Vec<u32>>,
+    /// Match `--until` and `--fail-on` against this file, which needn't exist yet, and use its
+    /// growth for `--stall`. Without these and `--pid`, wait until it has content.
+    #[arg(long, value_name = "FILE")]
+    file: Option<PathBuf>,
     #[command(flatten)]
     options: WaitOptions,
-    /// Match output from this cursor on (from an earlier `wait`, `read` or `status`).
+    /// Match output from this cursor on (from an earlier `wait`, `read` or `status`); a
+    /// byte offset with `--file`.
     #[arg(long, value_name = "CURSOR", default_value_t = 0)]
     since: u64,
     /// Print one JSON object.
@@ -103,10 +134,24 @@ pub(crate) struct WaitArgs {
 }
 
 pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
-    wait_and_report(
-        &super::find(&args.id)?,
-        &args.options,
-        args.since,
+    let options = &args.options;
+    if let Some(id) = &args.id {
+        return wait_and_report(&super::find(id)?, options, args.since, args.json);
+    }
+    if args.file.is_none() && options.has_condition() {
+        return Err(Failure::invalid_arguments(
+            "`--until`, `--fail-on` and `--stall` need `--file` or a job",
+        ));
+    }
+    let tail = Tail {
+        lines: options.tail,
+        bytes: options.max_bytes,
+    };
+    super::wait_outside::wait(
+        args.pid.clone(),
+        args.file.clone(),
+        &options.conditions(args.since),
+        tail,
         args.json,
     )
 }
@@ -130,19 +175,7 @@ pub(crate) fn wait_and_report(
     since: u64,
     json: bool,
 ) -> Result<u8, Failure> {
-    let timeout = match options.timeout {
-        Some(Timeout::Never) => None,
-        Some(Timeout::After(timeout)) => Some(timeout),
-        None => Some(DEFAULT_TIMEOUT),
-    };
-    let conditions = Conditions {
-        until: options.until.clone(),
-        fail_on: options.fail_on.clone(),
-        stall: options.stall,
-        timeout,
-        since,
-        cancel: None,
-    };
+    let conditions = options.conditions(since);
     let (outcome, report) = wait_report(
         dir,
         &conditions,

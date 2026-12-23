@@ -60,6 +60,10 @@ pub enum Fired {
     Timeout,
     /// `cancel` was set.
     Cancelled,
+    /// The processes that aren't a job have ended ([`crate::outside`]).
+    Ended,
+    /// The file has content ([`crate::outside`]).
+    Content,
 }
 
 /// How a wait ended.
@@ -244,21 +248,21 @@ fn check(conditions: &Conditions, line: Line) -> Option<(Fired, Line)> {
     if conditions.fail_on.is_none() && conditions.until.is_none() {
         return None;
     }
-    let text = normalize(&line.text, &PLAIN);
-    if conditions
-        .fail_on
-        .as_ref()
-        .is_some_and(|re| re.is_match(&text))
-    {
-        Some((Fired::FailMatch, line))
-    } else if conditions
-        .until
-        .as_ref()
-        .is_some_and(|re| re.is_match(&text))
-    {
-        Some((Fired::Match, line))
-    } else {
-        None
+    let fired = conditions.check(&normalize(&line.text, &PLAIN))?;
+    Some((fired, line))
+}
+
+impl Conditions {
+    /// Which condition a line's plain text meets, if any; `fail_on` first.
+    pub(crate) fn check(&self, text: &str) -> Option<Fired> {
+        let matches = |re: &Option<Regex>| re.as_ref().is_some_and(|re| re.is_match(text));
+        if matches(&self.fail_on) {
+            Some(Fired::FailMatch)
+        } else if matches(&self.until) {
+            Some(Fired::Match)
+        } else {
+            None
+        }
     }
 }
 

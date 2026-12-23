@@ -22,6 +22,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub mod job;
 pub mod log;
 pub mod normalize;
+pub mod outside;
 pub mod search;
 pub mod supervisor;
 mod sys;

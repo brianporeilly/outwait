@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it acts as an agent's
   pre-tool-use hook and refuses the lines that have a replacement.
 - `ow mcp --wait-timeout DURATION` sets how long a wait lasts when the call doesn't say.
+- `ow wait --pid PID...` and `ow wait --file FILE` wait for something that `ow` didn't start: for processes to
+  end, for a line in a file (`--until`, `--fail-on`), or for a file to have content.
 - `usage` in job reports: the peak memory of all the job's processes together, and the CPU time. `exit.json`
   and the `exited` event have it too.
 

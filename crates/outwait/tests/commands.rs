@@ -1510,6 +1510,115 @@ fn run_returns_all_output_or_detaches() {
     assert_eq!(state.json(&["status", id]).0["state"], "running");
 }
 
+// ---- wait --pid, --file ----
+
+/// Kills a process when the test ends.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn testbin(steps: &[&str], out: Option<std::fs::File>) -> Child {
+    let mut command = std::process::Command::new(outwait_testbin::path());
+    command.args(steps);
+    if let Some(out) = out {
+        command.stdout(out);
+    }
+    Child(command.spawn().expect("starts"))
+}
+
+#[test]
+fn wait_for_a_process_that_is_not_a_job() {
+    let state = State::new();
+    let child = testbin(&["sleep:300"], None);
+    let pid = child.0.id().to_string();
+    let (reply, code) = state.json(&["wait", "--timeout", "0", "--pid", &pid]);
+    assert_eq!(code, 124, "{reply}");
+    assert_eq!(reply["running"], serde_json::json!([child.0.id()]));
+    // It ends as a zombie: this test hasn't waited for it.
+    let (reply, code) = state.json(&["wait", "--timeout", "20s", "--pid", &pid]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("ended"), 0));
+    assert_eq!(reply["running"], serde_json::json!([]));
+    // Nothing to wait for, as when `pgrep` finds nothing.
+    let output = state.ow().args(["wait", "--pid"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        "no process is left; the exit code can't be known\n"
+    );
+    // The shell that calls it, which `pgrep -f` finds too, can't end first.
+    let me = std::process::id().to_string();
+    let output = state.ow().args(["wait", "--pid", &me]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("didn't wait for pid"));
+}
+
+#[test]
+fn wait_for_a_line_in_a_file() {
+    let state = State::new();
+    let path = state.path().join("x.log");
+    let file = path.to_str().unwrap();
+    let wait = |args: &[&str]| state.json(&[&["wait", "--file", file], args].concat());
+
+    let (reply, code) = wait(&["--timeout", "0"]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("timeout"), 124));
+    assert_eq!(reply["size"], Value::Null);
+
+    let steps = [
+        "sleep:200",
+        "out:one",
+        "sleep:200",
+        "out:ready 2",
+        "sleep:60000",
+    ];
+    let child = testbin(&steps, Some(std::fs::File::create(&path).unwrap()));
+    let (reply, code) = wait(&["--timeout", "20s"]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("content"), 0));
+    let (reply, code) = wait(&["--timeout", "20s", "--until", "^ready"]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("match"), 0));
+    assert_eq!(
+        reply["match"],
+        serde_json::json!({"text": "ready 2", "partial": false, "cursor": 12})
+    );
+    assert_eq!(reply["tail"], serde_json::json!(["one", "ready 2"]));
+    let (reply, code) = wait(&["--timeout", "20s", "--fail-on", "one", "--until", "ready"]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("fail_match"), 1));
+    let (reply, code) = wait(&["--stall", "300ms", "--until", "ready", "--since", "12"]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("stall"), 124));
+
+    // The process ends without the line.
+    let pid = child.0.id().to_string();
+    drop(child);
+    let (reply, code) = wait(&["--until", "never", "--pid", &pid]);
+    assert_eq!((reply["fired"].as_str(), code), (Some("ended"), 1));
+    let output = state
+        .ow()
+        .args(["wait", "--file", file, "--until", "ready"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(&output),
+        format!("one\nready 2\nmatched `ready 2` in {file}\n")
+    );
+}
+
+#[test]
+fn wait_needs_a_job_or_something_else() {
+    let state = State::new();
+    for args in [
+        &["wait"][..],
+        &["wait", "build", "--pid", "1"],
+        &["wait", "--pid", "1", "--until", "x"],
+        &["wait", "--file", "/"],
+    ] {
+        state.ow().args(args).assert().code(125);
+    }
+}
+
 // ---- suggest ----
 
 #[test]
