@@ -67,26 +67,46 @@ const INFO: [&str; 12] = [
     "--markers",
 ];
 
+/// How the harness runs a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// The agent waits for it.
+    Foreground,
+    /// The agent goes on, and is told when it ends.
+    Background,
+}
+
+impl Mode {
+    /// For the `--timeout` of a suggested wait. In the background, one that ends early would look like
+    /// the end of the job.
+    fn limit(self) -> &'static str {
+        match self {
+            Self::Foreground => "100s",
+            Self::Background => "none",
+        }
+    }
+}
+
 /// Suggestions for a shell line; none if it is fine or can't be read.
-pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
-    read(line).0
+pub(crate) fn suggest(line: &str, mode: Mode) -> Vec<Suggestion> {
+    read(line, mode).0
 }
 
 /// Suggestions for a shell line, and the line to run in its place: with everything replaced that a
 /// hook should refuse, if there is something and all of it can be.
-pub(crate) fn suggest_line(line: &str) -> (Vec<Suggestion>, Option<String>) {
-    let (suggestions, edits) = read(line);
+pub(crate) fn suggest_line(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<String>) {
+    let (suggestions, edits) = read(line, mode);
     let line = edits
         .filter(|edits| !edits.is_empty())
-        .and_then(|edits| rewrite::apply(line, edits))
+        .and_then(|edits| rewrite::apply(line, edits, mode.limit()))
         // Refusing it again would lead nowhere.
-        .filter(|line| suggest(line).iter().all(|suggestion| !suggestion.refuse));
+        .filter(|line| suggest(line, mode).iter().all(|suggestion| !suggestion.refuse));
     (suggestions, line)
 }
 
 /// Suggestions for a line, and how to replace what should be refused, each with the name of its job.
 /// `None` if that isn't possible.
-fn read(line: &str) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
+fn read(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
     let mut edits = Some(Vec::new());
     let mut add = |edit: Option<Edit>, name: &str| match (&mut edits, edit) {
         (Some(edits), Some(edit)) => edits.push((edit, name.to_owned())),
@@ -94,7 +114,7 @@ fn read(line: &str) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
     };
     let mut found = Vec::new();
     if let Some(items) = shell::parse(line) {
-        check(&items, false, 0, &mut found);
+        check(&items, false, (mode, 0), &mut found);
     }
     let mut suggestions: Vec<Suggestion> = Vec::new();
     let mut pipes = Vec::new();
@@ -108,7 +128,7 @@ fn read(line: &str) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
                 suggestion
             }
             Finding::Pipe(mut pipe) => {
-                let suggestion = pipe.suggestion();
+                let suggestion = pipe.suggestion(mode);
                 let edits = std::mem::take(&mut pipe.edits);
                 if pipes.contains(&suggestion) {
                     for edit in edits {
@@ -122,7 +142,7 @@ fn read(line: &str) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
                 for edit in edits {
                     add(edit, &pipe.task);
                 }
-                pipe.suggestion()
+                pipe.suggestion(mode)
             }
         };
         // Each pipeline has its own, so that one refusal is enough for the line. Waits have the same,
@@ -181,7 +201,7 @@ struct View {
 }
 
 impl Pipe {
-    fn suggestion(&self) -> Suggestion {
+    fn suggestion(&self, mode: Mode) -> Suggestion {
         let Self { task, run, .. } = self;
         let place = if self.in_loop {
             "in place of the pipeline, inside the loop"
@@ -206,13 +226,19 @@ impl Pipe {
                 .collect();
             ("--io pipes ", format!("then {}", views.join(", and ")))
         };
+        let after = match mode {
+            Mode::Foreground => format!(
+                ". After the timeout the command goes on, and `ow wait {task}` waits for it again"
+            ),
+            Mode::Background => String::new(),
+        };
         Suggestion {
             code: "filtered_command",
             why: hides_exit_code(&self.filter, &self.what),
             instead: format!(
-                "run `ow run --name {task} --wait --tail 40 --timeout 100s {io}{run}` {place}; it keeps \
-                 the exit code and all of the output; {view}. After the timeout the command goes on, and \
-                 `ow wait {task}` waits for it again"
+                "run `ow run --name {task} --wait --tail 40 --timeout {} {io}{run}` {place}; it keeps \
+                 the exit code and all of the output; {view}{after}",
+                mode.limit()
             ),
             refuse: true,
         }
@@ -235,7 +261,12 @@ fn add_pipe(found: &mut Vec<Finding>, pipe: Pipe, again: bool) {
 
 /// Adds what it finds in a script to `found`. `pipefail` says whether that option is on, so that a
 /// pipe doesn't hide a failure.
-fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Finding>) {
+fn check(
+    items: &[Item],
+    mut pipefail: bool,
+    (mode, depth): (Mode, usize),
+    found: &mut Vec<Finding>,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -276,7 +307,7 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                     && !background
                     && !output_is_used(rest)
                 {
-                    found.extend(facts.suggestion(stopped, &items[start..at]));
+                    found.extend(facts.suggestion(stopped, &items[start..at], mode));
                 }
             }
             Item::Pipeline(pipeline) => {
@@ -286,7 +317,7 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                     && let Some(check) = looks_at(pipeline)
                     && !(stopped && check.is_process())
                 {
-                    found.push(Finding::Wait(sleep_then_check(check), None));
+                    found.push(Finding::Wait(sleep_then_check(check, mode), None));
                 }
                 stopped |= pipeline.iter().any(stops_process);
                 slept = sleeps(pipeline).map_or(slept && only_moves(pipeline), |seconds| {
@@ -315,10 +346,10 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                 }
                 for command in pipeline {
                     for nested in command.words.iter().flat_map(|word| &word.nested) {
-                        check(nested, pipefail, depth + 1, found);
+                        check(nested, pipefail, (mode, depth + 1), found);
                     }
                     if let Some((items, pipefail)) = inner_script(command) {
-                        check(&items, pipefail, depth + 1, found);
+                        check(&items, pipefail, (mode, depth + 1), found);
                     }
                 }
             }
@@ -584,7 +615,7 @@ impl LoopFacts {
     }
 
     /// `stopped` says whether the script has stopped a process; `items` is the loop.
-    fn suggestion(&self, stopped: bool, items: &[Item]) -> Option<Finding> {
+    fn suggestion(&self, stopped: bool, items: &[Item], mode: Mode) -> Option<Finding> {
         if !self.sleeps || self.other || self.acts {
             return None;
         }
@@ -614,9 +645,15 @@ impl LoopFacts {
                 .to_owned()
         } else if let Some(wait) = &wait {
             format!(
-                "run `{}` in place of the loop; it exits with 124 when that time is over, and can then \
-                 be run again. {}",
-                wait.command,
+                "run `ow wait --timeout {} {}` in place of the loop; {}{}",
+                mode.limit(),
+                wait.options,
+                match mode {
+                    Mode::Foreground => {
+                        "it exits with 124 when that time is over, and can then be run again. "
+                    }
+                    Mode::Background => "",
+                },
                 next_time(waited_command(items).as_ref())
             )
         } else {
@@ -626,11 +663,13 @@ impl LoopFacts {
             code: "wait_loop",
             why: why.to_owned(),
             instead,
-            refuse: check == Check::Job || wait.as_ref().is_some_and(|wait| wait.exact),
+            // In the background a loop costs no time, unless it never ends.
+            refuse: (check == Check::Job || wait.as_ref().is_some_and(|wait| wait.exact))
+                && (mode == Mode::Foreground || check == Check::CommandLine),
         };
         let edit = wait
             .filter(|_| check != Check::Job)
-            .and_then(|wait| Edit::of_loop(items, wait.command));
+            .and_then(|wait| Edit::of_loop(items, wait.options));
         Some(Finding::Wait(suggestion, edit))
     }
 }
@@ -838,7 +877,7 @@ fn wait_for_job(waited: Option<&Command>) -> String {
     )
 }
 
-fn sleep_then_check(check: Check) -> Suggestion {
+fn sleep_then_check(check: Check, mode: Mode) -> Suggestion {
     let instead = if check == Check::Job {
         "`ow wait ID --timeout 100s` returns as soon as the job ends".to_owned()
     } else {
@@ -850,7 +889,7 @@ fn sleep_then_check(check: Check) -> Suggestion {
               too long or too short."
             .to_owned(),
         instead,
-        refuse: check == Check::Job,
+        refuse: check == Check::Job && mode == Mode::Foreground,
     }
 }
 
@@ -1359,6 +1398,10 @@ fn inner_script(command: &Command) -> Option<(Vec<Item>, bool)> {
 mod tests {
     use super::*;
 
+    fn suggest(line: &str) -> Vec<Suggestion> {
+        super::suggest(line, Mode::Foreground)
+    }
+
     fn codes(line: &str) -> Vec<&'static str> {
         suggest(line).into_iter().map(|s| s.code).collect()
     }
@@ -1574,6 +1617,39 @@ mod tests {
         ] {
             assert_eq!(suggest(line)[0].refuse, refuse, "{line}");
         }
+    }
+
+    /// The agent goes on meanwhile, so waiting costs nothing, but a lost exit code does.
+    #[test]
+    fn lets_waits_in_the_background_pass() {
+        for (line, refuse) in [
+            ("cargo test | tail", true),
+            ("ow wait x | tail", true),
+            // May find its own shell, and then never ends.
+            ("while pgrep -f 'cargo test'; do sleep 5; done", true),
+            ("until grep -q ok x.log; do sleep 5; done", false),
+            ("while kill -0 $PID; do sleep 5; done", false),
+            ("until ow status x | grep exited; do sleep 5; done", false),
+            ("sleep 9; ow status x", false),
+        ] {
+            let suggestion = &super::suggest(line, Mode::Background)[0];
+            assert_eq!(suggestion.refuse, refuse, "{line}");
+            if refuse {
+                assert!(!suggestion.instead.contains("100s"), "{suggestion:?}");
+            }
+        }
+        let line = |line| suggest_line(line, Mode::Background).1;
+        let build = line("cargo test | tail").expect("a line");
+        assert!(build.contains("--tail 0 --timeout none >"), "{build}");
+        assert_eq!(
+            line(
+                "while pgrep -f x; do sleep 5; done; make | tail; until test -s x; do sleep 5; done"
+            )
+            .map(|line| line
+                .starts_with("ow wait --timeout none --pid $(pgrep -f x); {")
+                && line.ends_with("; until test -s x; do sleep 5; done")),
+            Some(true)
+        );
     }
 
     /// Refusing one of these would get in the way for nothing.

@@ -14,8 +14,8 @@ pub(super) struct Edit {
 
 #[derive(Debug, Clone)]
 enum To {
-    /// A command.
-    Text(String),
+    /// `ow wait` with these options.
+    Wait(String),
     /// Another part of the line.
     Part(Span),
     /// A job whose output goes through the filters.
@@ -28,14 +28,14 @@ enum To {
 }
 
 impl Edit {
-    /// Replaces a loop by a command.
-    pub(super) fn of_loop(items: &[Item], command: String) -> Option<Self> {
+    /// Replaces a loop by `ow wait` with these options.
+    pub(super) fn of_loop(items: &[Item], options: String) -> Option<Self> {
         let Some(Item::Loop(_, span)) = items.first() else {
             return None;
         };
         Some(Self {
             span: (*span)?,
-            to: To::Text(command),
+            to: To::Wait(options),
         })
     }
 
@@ -93,10 +93,10 @@ impl Edit {
         })
     }
 
-    /// The text to put in; `name` is the job's.
-    fn text(&self, line: &str, name: &str) -> Option<String> {
+    /// The text to put in; `name` is the job's, and `limit` how long to wait.
+    fn text(&self, line: &str, name: &str, limit: &str) -> Option<String> {
         let (run, filters, stderr) = match &self.to {
-            To::Text(text) => return Some(text.clone()),
+            To::Wait(options) => return Some(format!("ow wait --timeout {limit} {options}")),
             To::Part(span) => return Some(line.get(span.0..span.1)?.to_owned()),
             To::Job {
                 run,
@@ -117,7 +117,7 @@ impl Edit {
         // ending the script before the output is shown.
         Some(format!(
             "{{ __ow=$(ow run --quiet --name {name} --io pipes {run}) && {{ __ow_rc=0; \
-             ow wait \"$__ow\" --tail 0 --timeout 100s >/dev/null || __ow_rc=$?; \
+             ow wait \"$__ow\" --tail 0 --timeout {limit} >/dev/null || __ow_rc=$?; \
              {shown}ow read \"$__ow\" --max-bytes 0{stream} | {filters}; (exit $__ow_rc); }}; }}"
         ))
     }
@@ -151,14 +151,14 @@ pub(super) fn exit_code_is_used(pipeline: &[Command], tested: bool, rest: &[Item
 }
 
 /// The line after all `edits`, each with the name of its job.
-pub(super) fn apply(line: &str, mut edits: Vec<(Edit, String)>) -> Option<String> {
+pub(super) fn apply(line: &str, mut edits: Vec<(Edit, String)>, limit: &str) -> Option<String> {
     edits.sort_by_key(|(edit, _)| edit.span);
     let mut text = String::new();
     let mut at = 0;
     for (edit, name) in &edits {
         // Fails if one is inside another.
         text.push_str(line.get(at..edit.span.0)?);
-        text.push_str(&edit.text(line, name)?);
+        text.push_str(&edit.text(line, name, limit)?);
         at = edit.span.1;
     }
     text.push_str(line.get(at..)?);
@@ -167,7 +167,11 @@ pub(super) fn apply(line: &str, mut edits: Vec<(Edit, String)>) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::super::suggest_line;
+    use super::super::{Mode, Suggestion};
+
+    fn suggest_line(line: &str) -> (Vec<Suggestion>, Option<String>) {
+        super::super::suggest_line(line, Mode::Foreground)
+    }
 
     fn job(options: &str, filters: &str) -> String {
         let options = options.replace("SH", r#"sh -c 'exec "$@" 2>&1' sh"#);

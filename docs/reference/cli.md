@@ -586,8 +586,14 @@ One difference remains: `pgrep` looks once, before the wait, so a matching proce
 for. With `pgrep -f`, which usually names one command that already runs, the loop is refused all the same: it may
 match its own shell and never end.
 
+**`--background`** says that the line will run in the background, where the agent goes on and is told when it
+ends ([ADR 0023](../explanation/decisions/0023-waiting-in-the-background-is-fine.md)). Waiting costs nothing then, so `refuse` is false for loops and sleeps that wait, except for a loop with
+`pgrep -f`, which may never end. Filtered commands still have it: the exit code is lost all the same.
+Suggested waits have no time limit (`--timeout none`), because the agent would take the end of the wait for that
+of the command.
+
 **`--hook`** acts as an agent's pre-tool-use hook. It reads the hook's JSON from stdin and checks
-`tool_input.command`. If there is a suggestion with `refuse`, it prints it on stderr and exits with 2, which refuses the
+`tool_input.command`, as with `--background` if `tool_input.run_in_background` is true. If there is a suggestion with `refuse`, it prints it on stderr and exits with 2, which refuses the
 call in agents that follow this convention. Any other problem exits with 125, which doesn't.
 
 ## `ow mcp`

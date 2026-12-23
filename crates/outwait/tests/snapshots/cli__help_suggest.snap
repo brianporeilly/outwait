@@ -16,6 +16,9 @@ Options:
       --hook
           Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and refuse with the reason on stderr and exit code 2. Lets a wait for something outside `ow` pass if no `ow wait` is certain to do the same
 
+      --background
+          The line will run in the background, and the agent is told when it ends: waiting is fine then. With `--hook`, `tool_input.run_in_background` says so
+
       --json
           Print one JSON object
 
