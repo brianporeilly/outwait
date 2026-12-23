@@ -546,9 +546,23 @@ Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
 
 Exits with 0 if there is nothing to suggest, and 1 if there is. `why` and `use` are for people and models to
 read, and may change; `code` is stable. `refuse` says whether a hook should refuse the line: true for
-`filtered_command`, `filtered_wait` and waits for an `ow` job. It is false for other waits, because the
-command may already run without `ow`, and then there is nothing else to run
-([ADR 0019](../explanation/decisions/0019-the-hook-refuses-only-what-can-be-followed.md)).
+`filtered_command`, `filtered_wait`, waits for an `ow` job, and loops for which `use` has an `ow wait` that ends
+when the loop would. It is false for other waits, because the command may already run without `ow`, and then
+there may be nothing else to run
+([ADR 0019](../explanation/decisions/0019-the-hook-refuses-only-what-can-be-followed.md),
+[ADR 0021](../explanation/decisions/0021-refuse-loops-that-ow-wait-replaces.md)).
+
+| Loop | Suggested | `refuse` |
+| --- | --- | --- |
+| `until grep -q 'ready' x.log; do sleep 5; done` | `ow wait --timeout 100s --file x.log --until 'ready'` | true |
+| `while kill -0 $PID; do sleep 5; done` | `ow wait --timeout 100s --pid $PID` | true |
+| `until ! pgrep -f 'make test'; do sleep 5; done` | `ow wait --timeout 100s --pid $(pgrep -f 'make test')` | true |
+| `until [ -s out.json ]; do sleep 5; done` | `ow wait --timeout 100s --file out.json` | true |
+| `until [ -f done ]; do sleep 5; done` | the same, but the file may stay empty | false |
+| `while pgrep rustc; do sleep 5; done` | the same, but new processes may start | false |
+
+The same goes for `while !`, a check before `break` in a `for` or `while true` loop, and a line in a file `||` the end
+of a process. A `grep` pattern is rewritten for `--until`.
 
 **`--hook`** acts as an agent's pre-tool-use hook. It reads the hook's JSON from stdin and checks
 `tool_input.command`. If there is a suggestion with `refuse`, it prints it on stderr and exits with 2, which refuses the

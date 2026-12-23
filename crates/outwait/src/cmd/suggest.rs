@@ -24,8 +24,8 @@ pub(crate) struct SuggestArgs {
     )]
     line: Option<String>,
     /// Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and
-    /// refuse with the reason on stderr and exit code 2. Lets a wait for something outside `ow` pass,
-    /// because by then there may be no other way to wait for it.
+    /// refuse with the reason on stderr and exit code 2. Lets a wait for something outside `ow` pass
+    /// if no `ow wait` is certain to do the same.
     #[arg(long, conflicts_with_all = ["line", "json"])]
     hook: bool,
     /// Print one JSON object.

@@ -4,6 +4,8 @@
 //! A harness may refuse what is flagged here, so a rule must be right about what the line does. When
 //! in doubt, nothing is flagged.
 
+mod waits;
+
 use std::sync::LazyLock;
 
 use clap::CommandFactory;
@@ -75,11 +77,12 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
             Finding::Wait(suggestion) => suggestion,
             Finding::Pipe(pipe) => pipe.suggestion(),
         };
-        // Each pipeline has its own, so that one refusal is enough for the line. Waits have the same.
-        let is_pipe = suggestion.code == "filtered_command";
+        // Each pipeline has its own, so that one refusal is enough for the line. Waits have the same,
+        // unless there is a command for them.
+        let is_own = suggestion.refuse && suggestion.code != "filtered_wait";
         if !suggestions
             .iter()
-            .any(|other| *other == suggestion || (!is_pipe && other.code == suggestion.code))
+            .any(|other| *other == suggestion || (!is_own && other.code == suggestion.code))
         {
             suggestions.push(suggestion);
         }
@@ -185,12 +188,12 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
     for (at, item) in items.iter().enumerate() {
         let rest = &items[at + 1..];
         if let Some(facts) = loops.last_mut() {
-            facts.add(item, rest.first() == Some(&Item::AndOr));
+            facts.add(item, matches!(rest.first(), Some(Item::And | Item::Or)));
         }
         // What runs in the background isn't waited for.
         let background = rest.first() == Some(&Item::Background);
         match item {
-            Item::LoopStart => {
+            Item::Loop(_) => {
                 slept = false;
                 loops.push(LoopFacts::default());
                 starts.push(at);
@@ -260,7 +263,13 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                     }
                 }
             }
-            Item::LoopBody | Item::If | Item::Then | Item::Fi | Item::AndOr => {}
+            Item::LoopBody
+            | Item::If
+            | Item::Then
+            | Item::Else
+            | Item::Fi
+            | Item::And
+            | Item::Or => {}
         }
     }
 }
@@ -530,10 +539,18 @@ impl LoopFacts {
             }
             Check::Job => "This loop polls a job that `ow wait` can wait for.",
         };
+        let wait = waits::translate(items);
         let instead = if check == Check::Job {
             "`ow wait ID --timeout 100s` returns when the job ends; add `--until REGEX` for a line of \
              output"
                 .to_owned()
+        } else if let Some(wait) = &wait {
+            format!(
+                "run `{}` in place of the loop; it exits with 124 when that time is over, and can then \
+                 be run again. {}",
+                wait.command,
+                next_time(waited_command(items).as_ref())
+            )
         } else {
             wait_for_job(waited_command(items).as_ref())
         };
@@ -541,7 +558,7 @@ impl LoopFacts {
             code: "wait_loop",
             why: why.to_owned(),
             instead,
-            refuse: check == Check::Job,
+            refuse: check == Check::Job || wait.is_some_and(|wait| wait.exact),
         })
     }
 }
@@ -718,18 +735,34 @@ fn looks_at(pipeline: &[Command]) -> Option<Check> {
     seen.filter(|_| check.is_some() || is_test)
 }
 
-/// What to do for a command that isn't a job; `waited` is the command if it is known.
-fn wait_for_job(waited: Option<&Command>) -> String {
-    let (name, command) = waited
+/// The name and command for `ow run`, if the command is known.
+fn job_for(waited: Option<&Command>) -> (String, String) {
+    waited
         .and_then(|command| {
             let (name, arguments) = program(command)?;
-            Some((task_name(name, arguments), as_arguments(command)))
+            let name = task_name(name, arguments).to_owned();
+            Some((name, as_arguments(command)))
         })
-        .unwrap_or(("NAME", "-- COMMAND".to_owned()));
+        .unwrap_or_else(|| ("NAME".to_owned(), "-- COMMAND".to_owned()))
+}
+
+/// How to do better than waiting from the outside.
+fn next_time(waited: Option<&Command>) -> String {
+    let (name, command) = job_for(waited);
+    format!(
+        "Next time, start the command with `ow run --name {name} {command}`: then `ow wait {name}` has \
+         its exit code too"
+    )
+}
+
+/// What to do for a command that isn't a job; `waited` is the command if it is known.
+fn wait_for_job(waited: Option<&Command>) -> String {
+    let (name, command) = job_for(waited);
     format!(
         "start such a command with `ow run --name {name} {command}`; then `ow wait {name} --timeout \
          100s` returns when it ends, with its exit code; add `--until REGEX` or `--fail-on REGEX` for \
-         a line of output. If it already runs without `ow`, give the wait a time limit"
+         a line of output. If it already runs without `ow`, wait with `ow wait --timeout 100s --pid \
+         PID` or `ow wait --timeout 100s --file FILE --until REGEX`"
     )
 }
 
@@ -1380,7 +1413,11 @@ mod tests {
             ),
             (
                 "while pgrep -f 'cargo test -p game'; do sleep 5; done",
-                "`ow run --name test -- cargo test -p game`; then `ow wait test ",
+                "`ow run --name test -- cargo test -p game`: then `ow wait test` ",
+            ),
+            (
+                "sleep 1; until grep -q ok x.log; do sleep 5; done",
+                "run `ow wait --timeout 100s --file x.log --until 'ok'` in place of the loop",
             ),
             (
                 "while pgrep -f 'cargo (test|b)'; do sleep 5; done",
@@ -1410,6 +1447,8 @@ mod tests {
             of("while pgrep x; do sleep 5; done; sleep 9; cat y").len(),
             2
         );
+        let waits = of("until test -s a; do sleep 5; done; until test -s b; do sleep 5; done");
+        assert_eq!(waits.len(), 2);
         assert_eq!(of("sleep 9; cat x; sleep 9; cat y").len(), 1);
     }
 
@@ -1422,8 +1461,12 @@ mod tests {
             ("sleep 9; ow status x", true),
             ("until ow status x | grep exited; do sleep 5; done", true),
             ("sleep 9; tail x.log", false),
-            ("while pgrep -f 'cargo test'; do sleep 5; done", false),
-            ("until grep -q ok x.log; do sleep 5; done", false),
+            ("while pgrep -f 'cargo test'; do sleep 5; done", true),
+            ("until grep -q ok x.log; do sleep 5; done", true),
+            // No `ow wait` that is certain to end when they do.
+            ("while pgrep rustc; do sleep 5; done", false),
+            ("until [ -f done ]; do sleep 5; done", false),
+            ("until tail -1 x.log | grep -q ok; do sleep 5; done", false),
         ] {
             assert_eq!(suggest(line)[0].refuse, refuse, "{line}");
         }

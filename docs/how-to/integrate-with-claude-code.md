@@ -68,7 +68,7 @@ it as a separate command.
 ## 6. Refuse patterns that lose time or exit codes (optional)
 
 Instructions get forgotten in a long session. A hook can refuse builds or tests piped into
-`tail` or `grep`, and loops that poll an `ow` job, and tell Claude what to run instead. In `.claude/settings.json`:
+`tail` or `grep`, and loops that `ow wait` can replace, and tell Claude what to run instead. In `.claude/settings.json`:
 
 ```json
 {
