@@ -476,7 +476,7 @@ flags patterns that lose time or an exit code, not commands that might be slow
 | --- | --- | --- |
 | `wait_loop` | a loop with `sleep` that checks a local process, file or job | `until ! pgrep -f "make test"; do sleep 5; done` |
 | `sleep_then_check` | `sleep` for 5 seconds or more, and then such a check | `sleep 60; tail build.log` |
-| `filtered_command` | a known build or test command piped into `tail`, `head`, `grep`, `rg`, `sed`, `awk` or `less`, which hides its exit code | `cargo test 2>&1 \| tail -20` |
+| `filtered_command` | a known build or test command, or a script named like one (`tools/build.sh`), piped into filters such as `tail`, `grep`, `sort` or `cut`, which hides its exit code; also `(cd app && make) \| tail` | `cargo test 2>&1 \| tail -20` |
 | `filtered_wait` | `ow wait`, or an `ow run` that waits, piped into one of these | `ow wait build \| tail` |
 
 Not flagged, because `ow` can't help or isn't needed:
@@ -486,12 +486,13 @@ Not flagged, because `ow` can't help or isn't needed:
 - a pipe with `pipefail` on, or followed by a command that reads `PIPESTATUS`;
 - loops that do more than look and wait, such as retrying a command or stopping a process, and waits for a
   process that the line stopped;
-- waits for locks, sockets and devices;
+- waits for locks, sockets, devices and documents (`PLAN.md`), which aren't the output of a command;
 - a pipe that does more than show output: one that writes a file (`tee build.log`, `> out.txt`, `sed` with
   `w`), has another program in it (`jq`), or is only after the exit code of `grep -q`;
 - what runs in the background with `&`;
 - a build that reads its input from a file or pipe, or writes to a file, which `ow run` wouldn't do;
 - `--help`, `--version` and the like;
+- `cargo run` and other commands that run a program, whose output may be what the line is after;
 - lines it can't read.
 
 It looks into `sh -c '...'`, `$(...)` and the command of `ow run`.
@@ -500,14 +501,17 @@ Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
 
 ```json
 {"v":1,"suggestions":[{"code":"filtered_wait","why":"The pipe into `tail` hides the exit code of `ow`: ...",
-  "use":"the same command without the pipe: ..."}]}
+  "use":"the same command without the pipe: ...","refuse":true}]}
 ```
 
 Exits with 0 if there is nothing to suggest, and 1 if there is. `why` and `use` are for people and models to
-read, and may change; `code` is stable.
+read, and may change; `code` is stable. `refuse` says whether a hook should refuse the line: true for
+`filtered_command`, `filtered_wait` and waits for an `ow` job. It is false for other waits, because the
+command may already run without `ow`, and then there is nothing else to run
+([ADR 0019](../explanation/decisions/0019-the-hook-refuses-only-what-can-be-followed.md)).
 
 **`--hook`** acts as an agent's pre-tool-use hook. It reads the hook's JSON from stdin and checks
-`tool_input.command`. If there is a suggestion, it prints it on stderr and exits with 2, which refuses the
+`tool_input.command`. If there is a suggestion with `refuse`, it prints it on stderr and exits with 2, which refuses the
 call in agents that follow this convention. Any other problem exits with 125, which doesn't.
 
 ## `ow mcp`

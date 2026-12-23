@@ -53,8 +53,8 @@ pub(crate) enum Item {
     Background,
     /// `(`: a subshell starts.
     SubshellStart,
-    /// `)`. One that belongs to a `case` pattern has no start.
-    SubshellEnd,
+    /// `)`, with the script of the subshell as written. One that belongs to a `case` pattern has no script.
+    SubshellEnd(String),
 }
 
 /// How deep substitutions may nest.
@@ -77,6 +77,7 @@ fn parse_nested(script: &str, depth: usize) -> Option<Vec<Item>> {
         command: Command::default(),
         heredocs: Vec::new(),
         fd: None,
+        subshells: Vec::new(),
     };
     parser.run()?;
     Some(parser.items)
@@ -93,6 +94,8 @@ struct Parser<'a> {
     heredocs: Vec<(String, bool)>,
     /// The number just before a redirection, as in `2>file`.
     fd: Option<String>,
+    /// What follows each open `(`.
+    subshells: Vec<&'a str>,
 }
 
 impl<'a> Parser<'a> {
@@ -144,9 +147,12 @@ impl<'a> Parser<'a> {
             } else if self.eat("(") {
                 self.end_pipeline();
                 self.items.push(Item::SubshellStart);
+                self.subshells.push(self.rest);
             } else if self.eat(")") {
                 self.end_pipeline();
-                self.items.push(Item::SubshellEnd);
+                let start = self.subshells.pop().unwrap_or(self.rest);
+                let script = start[..start.len() - self.rest.len()].trim_end_matches(')');
+                self.items.push(Item::SubshellEnd(script.trim().to_owned()));
             } else {
                 let word = self.word()?;
                 // `2>file`: the number belongs to the redirection.
@@ -340,6 +346,8 @@ impl<'a> Parser<'a> {
             self.rest = &self.rest[end + 1..];
         } else {
             self.next();
+            let name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            self.rest = self.rest.trim_start_matches(name);
         }
         let written = &start[..start.len() - self.rest.len()];
         word.text.push_str(written);
@@ -392,7 +400,7 @@ mod tests {
                 Item::AndOr => "&&".to_owned(),
                 Item::Background => "&".to_owned(),
                 Item::SubshellStart => "(".to_owned(),
-                Item::SubshellEnd => ")".to_owned(),
+                Item::SubshellEnd(_) => ")".to_owned(),
                 Item::Pipeline(commands) => {
                     let commands: Vec<String> = commands
                         .iter()

@@ -14,7 +14,7 @@ Arguments:
 
 Options:
       --hook
-          Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and refuse with the reason on stderr and exit code 2
+          Act as an agent's pre-tool-use hook: read its JSON from stdin, check `tool_input.command`, and refuse with the reason on stderr and exit code 2. Lets a wait for something outside `ow` pass, because by then there may be no other way to wait for it
 
       --json
           Print one JSON object

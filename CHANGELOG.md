@@ -9,8 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `ow suggest LINE` says whether a shell line should use `ow` instead, why and how: for wait loops, sleeping
-  before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it refuses such lines as
-  an agent's pre-tool-use hook.
+  before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it acts as an agent's
+  pre-tool-use hook and refuses the lines that have a replacement.
 - `ow mcp --wait-timeout DURATION` sets how long a wait lasts when the call doesn't say.
 - `usage` in job reports: the peak memory of all the job's processes together, and the CPU time. `exit.json`
   and the `exited` event have it too.
