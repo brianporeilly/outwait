@@ -48,7 +48,7 @@ const PASSIVE: [&str; 16] = [
 ];
 
 /// Arguments with which a build tool only prints something.
-const INFO: [&str; 11] = [
+const INFO: [&str; 12] = [
     "--help",
     "-h",
     "--version",
@@ -58,6 +58,7 @@ const INFO: [&str; 11] = [
     "--collect-only",
     "--co",
     "--show-only",
+    "--list-tests",
     "--fixtures",
     "--markers",
 ];
@@ -68,18 +69,106 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
     if let Some(items) = shell::parse(line) {
         check(&items, false, 0, &mut found);
     }
-    let mut seen = Vec::new();
-    found.retain(|suggestion: &Suggestion| {
-        let new = !seen.contains(&suggestion.code);
-        seen.push(suggestion.code);
-        new
-    });
-    found
+    let mut suggestions: Vec<Suggestion> = Vec::new();
+    for finding in found {
+        let suggestion = match finding {
+            Finding::Wait(suggestion) => suggestion,
+            Finding::Pipe(pipe) => pipe.suggestion(),
+        };
+        // Each pipeline has its own, so that one refusal is enough for the line. Waits have the same.
+        let is_pipe = suggestion.code == "filtered_command";
+        if !suggestions
+            .iter()
+            .any(|other| *other == suggestion || (!is_pipe && other.code == suggestion.code))
+        {
+            suggestions.push(suggestion);
+        }
+    }
+    suggestions
+}
+
+/// Something found in a line.
+#[derive(Debug)]
+enum Finding {
+    Wait(Suggestion),
+    Pipe(Pipe),
+}
+
+/// A build or test whose output goes through a filter.
+#[derive(Debug)]
+struct Pipe {
+    /// What to call it, and the last filter.
+    what: String,
+    filter: String,
+    /// A name for the job, and what follows the options of `ow run`.
+    task: String,
+    run: String,
+    /// The filters as written, unless `--tail` does.
+    views: Vec<View>,
+    in_loop: bool,
+}
+
+#[derive(Debug)]
+struct View {
+    filters: String,
+    writes_file: bool,
+}
+
+impl Pipe {
+    fn suggestion(&self) -> Suggestion {
+        let Self { task, run, .. } = self;
+        let place = if self.in_loop {
+            "in place of the pipeline, inside the loop"
+        } else {
+            "in place of the pipeline"
+        };
+        // Programs may write something else to a terminal than the filters expect.
+        let (io, view) = if self.views.is_empty() {
+            ("", format!("`ow read {task} --grep REGEX` searches it"))
+        } else {
+            let views: Vec<String> = self
+                .views
+                .iter()
+                .map(|view| {
+                    let does = if view.writes_file {
+                        "writes the same file"
+                    } else {
+                        "shows the same part"
+                    };
+                    format!("`ow read {task} --max-bytes 0 | {}` {does}", view.filters)
+                })
+                .collect();
+            ("--io pipes ", format!("then {}", views.join(", and ")))
+        };
+        Suggestion {
+            code: "filtered_command",
+            why: hides_exit_code(&self.filter, &self.what),
+            instead: format!(
+                "run `ow run --name {task} --wait --tail 40 --timeout 100s {io}{run}` {place}; it keeps \
+                 the exit code and all of the output; {view}. After the timeout the command goes on, and \
+                 `ow wait {task}` waits for it again"
+            ),
+            refuse: true,
+        }
+    }
+}
+
+/// Adds a pipe. `again` says whether nothing else ran since the one before: if that is the same
+/// command, once is enough.
+fn add_pipe(found: &mut Vec<Finding>, pipe: Pipe, again: bool) {
+    if again
+        && let Some(Finding::Pipe(last)) = found.last_mut()
+        && (&last.task, &last.run) == (&pipe.task, &pipe.run)
+    {
+        last.views.extend(pipe.views);
+    } else {
+        found.push(Finding::Pipe(pipe));
+    }
 }
 
 /// Adds what it finds in a script to `found`. `pipefail` says whether that option is on, so that a
 /// pipe doesn't hide a failure.
-fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Suggestion>) {
+fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Finding>) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -87,6 +176,8 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
     // Where each loop starts.
     let mut starts = Vec::new();
     let mut slept = false;
+    // Whether the last command was a build in a pipe.
+    let mut piped = false;
     // Waiting for a process to end after stopping it is no job for `ow`.
     let mut stopped = false;
     // The option outside each subshell, which can't change it.
@@ -111,7 +202,11 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
                     && !background
                     && !output_is_used(rest)
                 {
-                    found.extend(facts.suggestion(stopped, &items[start..at]));
+                    found.extend(
+                        facts
+                            .suggestion(stopped, &items[start..at])
+                            .map(Finding::Wait),
+                    );
                 }
             }
             Item::Pipeline(pipeline) => {
@@ -121,7 +216,7 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
                     && let Some(check) = looks_at(pipeline)
                     && !(stopped && check.is_process())
                 {
-                    found.push(sleep_then_check(check));
+                    found.push(Finding::Wait(sleep_then_check(check)));
                 }
                 stopped |= pipeline.iter().any(stops_process);
                 slept = sleeps(pipeline).map_or(slept && only_moves(pipeline), |seconds| {
@@ -133,7 +228,16 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
                     pipefail = on;
                 }
                 if !pipefail && !background && !reads_pipestatus(rest) {
-                    found.extend(filtered(pipeline, !loops.is_empty()));
+                    let pipe = filtered(pipeline, !loops.is_empty());
+                    let is_pipe = pipe.is_some();
+                    if let Some(pipe) = pipe {
+                        add_pipe(found, pipe, piped);
+                    }
+                    let prints = |command| program(command).is_some_and(|(name, _)| name == "echo");
+                    piped = is_pipe || (piped && pipeline.iter().all(prints));
+                    found.extend(filtered_wait(pipeline).map(Finding::Wait));
+                } else {
+                    piped = false;
                 }
                 for command in pipeline {
                     for nested in command.words.iter().flat_map(|word| &word.nested) {
@@ -151,7 +255,8 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Sugge
                 if !pipefail && let Some(Item::Pipeline(pipeline)) = rest.first() {
                     let after = &rest[1..];
                     if after.first() != Some(&Item::Background) && !reads_pipestatus(after) {
-                        found.extend(filtered_group(&items[..at], script, pipeline));
+                        let pipe = filtered_group(&items[..at], script, pipeline);
+                        found.extend(pipe.map(Finding::Pipe));
                     }
                 }
             }
@@ -534,7 +639,7 @@ fn shows_only(command: &Command) -> bool {
     let others = operands.iter().filter(|text| !is_number(text)).count();
     match name {
         // Not of a file; `uniq` would write to a second one.
-        "tail" | "head" | "uniq" | "wc" => others == 0,
+        "tail" | "head" | "uniq" | "wc" | "paste" | "column" => others == 0,
         "grep" | "egrep" | "fgrep" | "rg" => {
             others <= 1 || options.iter().any(|option| is_short_flag(option, 'e'))
         }
@@ -714,13 +819,17 @@ fn is_short_flag(text: &str, flag: char) -> bool {
         .is_some_and(|flags| !flags.starts_with('-') && flags.contains(flag))
 }
 
-/// The name of the last filter, if a pipe only shows output. Anything else in it, or a file written,
-/// has a purpose that the suggested command would miss.
+/// The name of the last filter, if a pipe only shows output. Anything else in it has a purpose that the suggested command would miss.
 fn last_filter(filters: &[Command]) -> Option<&str> {
-    if !filters.iter().all(shows_only) {
+    let (last, before) = filters.split_last()?;
+    // The suggested command can write the last one's file too.
+    let shown = Command {
+        redirected: last.redirected && last.output.is_none(),
+        ..last.clone()
+    };
+    if !before.iter().all(shows_only) || !shows_only(&shown) {
         return None;
     }
-    let last = filters.last()?;
     let (filter, options) = program(last)?;
     // If a filter shows nothing, as `grep -q`, the line is after its exit code.
     let quiet = |word: &Word| {
@@ -741,42 +850,36 @@ fn hides_exit_code(filter: &str, what: &str) -> String {
     )
 }
 
-/// What to run for a command in a pipe: `run` is what follows the options of `ow run`.
-fn run_as_job(task: &str, run: &str, filters: &[Command], in_loop: bool) -> String {
-    let place = if in_loop {
-        "in place of the pipeline, inside the loop"
-    } else {
-        "in place of the pipeline"
-    };
-    // `--tail` does for the others.
+/// The filters to use on the job's output; none if `--tail` does for them.
+fn view(filters: &[Command]) -> Option<View> {
+    let output = filters.last().and_then(|last| last.output.as_ref());
     let only_cut = filters
         .iter()
         .all(|filter| program(filter).is_some_and(|(name, _)| matches!(name, "tail" | "head")));
-    let view = if only_cut {
-        format!("`ow read {task} --grep REGEX` searches it")
-    } else {
-        let filters: Vec<String> = filters
-            .iter()
-            .map(|filter| {
-                let words: Vec<&str> = filter.words.iter().map(|word| word.raw.as_str()).collect();
-                words.join(" ")
-            })
-            .collect();
-        format!(
-            "then `ow read {task} | {}` shows the same part",
-            filters.join(" | ")
-        )
-    };
-    format!(
-        "run `ow run --name {task} --wait --tail 40 --timeout 100s {run}` {place}; it keeps the exit \
-         code and all of the output; {view}. After the timeout the command goes on, and `ow wait {task}` \
-         waits for it again"
-    )
+    if only_cut && output.is_none() {
+        return None;
+    }
+    let texts: Vec<String> = filters
+        .iter()
+        .map(|filter| {
+            let words: Vec<&str> = filter.words.iter().map(|word| word.raw.as_str()).collect();
+            words.join(" ")
+        })
+        .collect();
+    let mut text = texts.join(" | ");
+    if let Some(output) = output {
+        text.push(' ');
+        text.push_str(output);
+    }
+    Some(View {
+        filters: text,
+        writes_file: output.is_some(),
+    })
 }
 
 /// A subshell that ends with a build or test and whose output goes through a filter:
 /// `(cd app && make) | tail`. `before` is what comes before its end, and `script` what is in it.
-fn filtered_group(before: &[Item], script: &str, pipeline: &[Command]) -> Option<Suggestion> {
+fn filtered_group(before: &[Item], script: &str, pipeline: &[Command]) -> Option<Pipe> {
     let (group, filters) = pipeline.split_first()?;
     let filter = last_filter(filters)?;
     let Some(Item::Pipeline(last)) = before.last() else {
@@ -790,11 +893,13 @@ fn filtered_group(before: &[Item], script: &str, pipeline: &[Command]) -> Option
     }
     let (task, _) = build(last)?;
     let run = format!("-- bash -c '{}'", script.replace('\'', r"'\''"));
-    Some(Suggestion {
-        code: "filtered_command",
-        why: hides_exit_code(filter, "the commands in parentheses"),
-        instead: run_as_job(task, &run, filters, false),
-        refuse: true,
+    Some(Pipe {
+        what: "the commands in parentheses".to_owned(),
+        filter: filter.to_owned(),
+        task: task.to_owned(),
+        run,
+        views: view(filters).into_iter().collect(),
+        in_loop: false,
     })
 }
 
@@ -841,7 +946,16 @@ fn build_script(command: &Command) -> Option<&str> {
     let named = stem.split(['-', '_']).any(|part| {
         matches!(
             part,
-            "build" | "test" | "tests" | "check" | "checks" | "lint"
+            "build"
+                | "test"
+                | "tests"
+                | "check"
+                | "checks"
+                | "lint"
+                | "bench"
+                | "smoke"
+                | "export"
+                | "package"
         )
     });
     let runs = has_script_ending(file) || !file.contains('.');
@@ -855,36 +969,45 @@ fn has_script_ending(path: &str) -> bool {
         .any(|end| path.ends_with(end))
 }
 
-/// A build, a test run or `ow wait` whose output goes through a filter.
-fn filtered(pipeline: &[Command], in_loop: bool) -> Option<Suggestion> {
-    let (first, rest) = pipeline.split_first()?;
-    let filter = last_filter(rest)?;
-    let (name, arguments) = program(first)?;
-    if matches!(name, "ow" | "outwait") {
-        let waits = match arguments.first()?.text.as_str() {
-            "wait" => true,
-            "run" => split_run(&arguments[1..]).0.iter().any(|word| {
-                ["--wait", "--until", "--fail-on", "--stall"]
-                    .iter()
-                    .any(|flag| word.text.split('=').next() == Some(flag))
-            }),
-            _ => false,
-        };
-        return waits.then(|| Suggestion {
-            code: "filtered_wait",
-            why: hides_exit_code(filter, "`ow`"),
-            refuse: true,
-            instead:
-                "the same command without the pipe: `--tail N` limits the output, and `ow read ID \
-                      --grep REGEX` searches it"
-                    .to_owned(),
-        });
-    }
+/// A build or test whose output goes through a filter.
+fn filtered(pipeline: &[Command], in_loop: bool) -> Option<Pipe> {
+    let (first, filters) = pipeline.split_first()?;
+    let filter = last_filter(filters)?;
     let (task, name) = build(first)?;
-    Some(Suggestion {
-        code: "filtered_command",
-        why: hides_exit_code(filter, &format!("`{name}`")),
-        instead: run_as_job(task, &as_arguments(first), rest, in_loop),
+    Some(Pipe {
+        what: format!("`{name}`"),
+        filter: filter.to_owned(),
+        task: task.to_owned(),
+        run: as_arguments(first),
+        views: view(filters).into_iter().collect(),
+        in_loop,
+    })
+}
+
+/// `ow wait`, or an `ow run` that waits, whose output goes through a filter.
+fn filtered_wait(pipeline: &[Command]) -> Option<Suggestion> {
+    let (first, filters) = pipeline.split_first()?;
+    let filter = last_filter(filters)?;
+    let (name, arguments) = program(first)?;
+    if !matches!(name, "ow" | "outwait") {
+        return None;
+    }
+    let waits = match arguments.first()?.text.as_str() {
+        "wait" => true,
+        "run" => split_run(&arguments[1..]).0.iter().any(|word| {
+            ["--wait", "--until", "--fail-on", "--stall"]
+                .iter()
+                .any(|flag| word.text.split('=').next() == Some(flag))
+        }),
+        _ => false,
+    };
+    waits.then(|| Suggestion {
+        code: "filtered_wait",
+        why: hides_exit_code(filter, "`ow`"),
+        instead:
+            "the same command without the pipe: `--tail N` limits the output, and `ow read ID \
+                  --grep REGEX` searches it"
+                .to_owned(),
         refuse: true,
     })
 }
@@ -944,7 +1067,7 @@ fn is_build(name: &str, arguments: &[Word]) -> bool {
             }),
             "ninja" | "go" => has(&["-n"]),
             "ctest" => has(&["-N"]),
-            "gradle" | "gradlew" => has(&["-v", "-m"]),
+            "gradle" | "gradlew" => has(&["-v", "-m", "--stop", "--status"]),
             "mvn" | "mvnw" | "tsc" => has(&["-v"]),
             "just" => has(&["-l", "--summary", "--show", "-s", "-n"]),
             "rustc" => arguments.iter().any(|word| {
@@ -1177,6 +1300,10 @@ mod tests {
             "cargo test 2>&1 | grep -E '^test ' | sort | uniq -c",
             "cargo test 2>&1 | grep -E error | sort -u | cut -c1-230 | head",
             "make | wc -l",
+            "cargo test 2>&1 | grep -E 'Running|ok' | paste - - | column -t",
+            "cargo test | tail > out.txt",
+            "make | grep x | sort -u >> errs.txt; wc -l errs.txt",
+            "tools/export.sh | tail",
             "rustc -O x.rs -o x 2>&1 | grep -A6 '^error' | head -15",
             "tools/build.sh 2>&1 | tail -5",
             "bash scripts/run-tests.sh | tail",
@@ -1230,11 +1357,20 @@ mod tests {
         for (line, part) in [
             (
                 "cargo test 2>&1 | grep -o 'left: .*' | head -1",
-                "`ow read test | grep -o 'left: .*' | head -1`",
+                "--io pipes -- cargo test` in place of the pipeline; it keeps the exit code and all of the \
+                 output; then `ow read test --max-bytes 0 | grep -o 'left: .*' | head -1` shows",
             ),
             (
                 "for f in a b; do OUT=$f cargo test | tail; done",
                 "--env OUT=$f -- cargo test` in place of the pipeline, inside the loop",
+            ),
+            (
+                "make | grep x | sort > \"$d/a b\"; wc -l \"$d/a b\"",
+                "| grep x | sort > \"$d/a b\"` writes the same file",
+            ),
+            (
+                "make | grep a; echo; make | grep b",
+                "0 | grep a` shows the same part, and `ow read make --max-bytes 0 | grep b` shows",
             ),
             ("python3 -I -m unittest x | tail", "--name unittest "),
             ("./tools/run-tests.sh -v | tail", "--name run-tests "),
@@ -1254,6 +1390,27 @@ mod tests {
             let instead = &suggest(line)[0].instead;
             assert!(instead.contains(part), "{line}: {instead}");
         }
+    }
+
+    /// One refusal should be enough to get the whole line right.
+    #[test]
+    fn suggests_something_for_each_pipeline() {
+        let of = |line: &str| {
+            let suggestions = suggest(line).into_iter();
+            suggestions.map(|s| s.instead).collect::<Vec<_>>()
+        };
+        let both = of("tools/build.sh | head -5 && tools/test.sh | sed 5q");
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(both[0].contains("-- tools/build.sh`"), "{both:?}");
+        assert!(both[1].contains("-- tools/test.sh`"), "{both:?}");
+        assert_eq!(of("make | tail; make | head").len(), 1);
+        // The second run may give another result.
+        assert_eq!(of("make | grep a; git pull; make | grep b").len(), 2);
+        assert_eq!(
+            of("while pgrep x; do sleep 5; done; sleep 9; cat y").len(),
+            2
+        );
+        assert_eq!(of("sleep 9; cat x; sleep 9; cat y").len(), 1);
     }
 
     /// Only what can be followed at that point.
@@ -1292,7 +1449,9 @@ mod tests {
             "make 2>err.log | tail; cat err.log",
             "make |& tee build.log",
             "cargo test | tee log | tail",
-            "cargo test | tail > out.txt",
+            "cargo test | tail < x > out.txt",
+            "cargo test | grep x > out.txt | tail",
+            "ow run --name t -- make | tail > x",
             "make | awk '{print > \"f\"}'",
             "ow wait build | tee out.txt",
             "cargo test | sed -n '/FAILED/w failures.txt' && cat failures.txt",
@@ -1315,25 +1474,6 @@ mod tests {
             "(set -o pipefail; make) > log",
             "set -o pipefail; (cd x && make) | tail",
             "(cd x && make) | tail & wait",
-            // These start nothing slow.
-            "rustc --print cfg | grep unix",
-            "ninja -n | head",
-            "tools/build.sh --help | head",
-            "/usr/bin/test x | head",
-            "cat tools/build.sh | head",
-            "./tests/data.json | head",
-            // Its output may be what the line is after.
-            "cargo run -- list | head",
-            "make -np | head",
-            "pytest --fixtures | head",
-            "command -v make | grep -q /usr/bin",
-            "make help | head",
-            "make -v | head -1",
-            "pytest --collect-only -q | tail",
-            "(set -o pipefail; cargo test | tail)",
-            "cargo test | tail; echo 'x: '\"${PIPESTATUS[0]}\"",
-            "cargo test | tail; (( PIPESTATUS[0] == 0 ))",
-            "bash x.sh -c 'cargo test | tail'",
             // Not waited for.
             "sleep 60 & tail -5 build.log",
             "(sleep 60; echo x) & cat build.log",
@@ -1411,6 +1551,36 @@ mod tests {
             "sleep 2; cat out.txt",
             "sleep 30; curl localhost:8080",
             "sleep $N; cat out.txt",
+        ] {
+            assert_eq!(codes(line), Vec::<&str>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn leaves_commands_that_only_print_alone() {
+        for line in [
+            // These start nothing slow.
+            "rustc --print cfg | grep unix",
+            "ninja -n | head",
+            "./gradlew --stop | tail -1",
+            "dotnet test --list-tests | grep x | wc -l",
+            "cargo test | paste - other.txt",
+            "tools/build.sh --help | head",
+            "/usr/bin/test x | head",
+            "cat tools/build.sh | head",
+            "./tests/data.json | head",
+            // Its output may be what the line is after.
+            "cargo run -- list | head",
+            "make -np | head",
+            "pytest --fixtures | head",
+            "command -v make | grep -q /usr/bin",
+            "make help | head",
+            "make -v | head -1",
+            "pytest --collect-only -q | tail",
+            "(set -o pipefail; cargo test | tail)",
+            "cargo test | tail; echo 'x: '\"${PIPESTATUS[0]}\"",
+            "cargo test | tail; (( PIPESTATUS[0] == 0 ))",
+            "bash x.sh -c 'cargo test | tail'",
         ] {
             assert_eq!(codes(line), Vec::<&str>::new(), "{line}");
         }
