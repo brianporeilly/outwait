@@ -1649,6 +1649,30 @@ fn suggest_reports_and_exits_with_1() {
     state.ow().arg("suggest").assert().code(125);
 }
 
+/// The line runs in place of the original: the same output, and the exit code of the build.
+#[test]
+fn suggest_has_a_line_to_run() {
+    let state = State::new();
+    let script = state.path().join("build.sh");
+    // More than a pipe holds, so that `head` stops before the end.
+    std::fs::write(&script, "seq 50000; echo oops >&2; exit 3\n").unwrap();
+    let line = format!("sh {} | head -2; echo $?", script.display());
+    let (reply, _) = state.json(&["suggest", &line]);
+    let line = reply["line"].as_str().expect("a line");
+    let bin = state.ow().get_program().to_owned();
+    let output = std::process::Command::new("sh")
+        .args(["-c", &format!("ow() {{ \"$OW\" \"$@\"; }}; {line}")])
+        .env("OW", bin)
+        .env("OUTWAIT_DIR", state.path())
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&output), "1\n2\n3\n");
+    assert_eq!(stderr(&output), "oops\n");
+
+    let (reply, _) = state.json(&["suggest", "if make | grep x; then echo; fi"]);
+    assert_eq!(reply.get("line"), None);
+}
+
 #[test]
 fn suggest_as_a_hook() {
     let state = State::new();

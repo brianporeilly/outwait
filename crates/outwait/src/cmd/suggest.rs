@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Failure;
 use crate::exit;
-use crate::suggest::{Suggestion, suggest};
+use crate::suggest::{Suggestion, suggest, suggest_line};
 
 /// Say whether a shell line should use `ow` instead, why, and how.
 ///
@@ -37,6 +37,9 @@ pub(crate) struct SuggestArgs {
 struct Reply {
     v: u32,
     suggestions: Vec<Suggestion>,
+    /// What to run in place of the line, without anything to refuse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<String>,
 }
 
 /// The part of a hook's input that matters here.
@@ -54,7 +57,7 @@ pub(crate) fn run(args: SuggestArgs) -> Result<u8, Failure> {
     let Some(line) = args.line else {
         return hook();
     };
-    let suggestions = suggest(&line);
+    let (suggestions, line) = suggest_line(&line);
     let code = if suggestions.is_empty() {
         exit::SUCCESS
     } else {
@@ -62,7 +65,12 @@ pub(crate) fn run(args: SuggestArgs) -> Result<u8, Failure> {
     };
     let mut out = io::stdout().lock();
     if args.json {
-        serde_json::to_writer(&mut out, &Reply { v: 1, suggestions })?;
+        let reply = Reply {
+            v: 1,
+            suggestions,
+            line,
+        };
+        serde_json::to_writer(&mut out, &reply)?;
         writeln!(out)?;
     } else {
         print(&mut out, &suggestions)?;

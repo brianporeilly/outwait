@@ -97,7 +97,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--until`, `--fail-on`, `--stall` | As for `ow wait`; each makes `run` wait. |
 | `--timeout`, `--tail`, `--max-bytes` | As for `ow wait`; refused unless `run` waits. |
 
-Human output: the job id on stdout, and a hint on stderr. JSON:
+Human output: the job id on stdout, and a hint on stderr, which `--quiet` leaves out. JSON:
 
 ```json
 {"v":1,"id":"build-1","pid":41207,"state":"running","dir":"/home/me/.local/state/outwait/jobs/build-1"}
@@ -542,8 +542,25 @@ Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
 
 ```json
 {"v":1,"suggestions":[{"code":"filtered_wait","why":"The pipe into `tail` hides the exit code of `ow`: ...",
-  "use":"the same command without the pipe: ...","refuse":true}]}
+  "use":"the same command without the pipe: ...","refuse":true}],"line":"ow wait build"}
 ```
+
+**`line`** is for harnesses
+([ADR 0022](../explanation/decisions/0022-suggest-writes-the-line-to-run.md)): the whole line with everything replaced that has `refuse`, to run in place of the
+line. The rest of it stays as it was written.
+
+| `code` | In `line` |
+| --- | --- |
+| `filtered_command` | `{ ...; }` that starts the job, waits for it for up to 100 seconds, puts its output through the same filters, and has the job's exit code. What went past the filters, such as stderr without `2>&1`, still does. |
+| `filtered_wait` | the same command without the filters |
+| `wait_loop` | the `ow wait` in `use` |
+
+If the job still runs after 100 seconds, the exit code is 124, the filters get what there is so far, and a note
+on stderr names the `ow wait` that waits again.
+
+There is no `line` if nothing has `refuse`, or if not all of it can be replaced so that the line still does the
+same: in `bash -c '...'` or backquotes, where the exit code of the filter decides on something
+(`if make | grep error`, `make | grep error || echo none`), and for a loop that polls an `ow` job.
 
 Exits with 0 if there is nothing to suggest, and 1 if there is. `why` and `use` are for people and models to
 read, and may change; `code` is stable. `refuse` says whether a hook should refuse the line: true for

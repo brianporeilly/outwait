@@ -4,6 +4,7 @@
 //! A harness may refuse what is flagged here, so a rule must be right about what the line does. When
 //! in doubt, nothing is flagged.
 
+mod rewrite;
 mod waits;
 
 use std::sync::LazyLock;
@@ -13,6 +14,7 @@ use outwait_core::job::validate_name;
 use regex::Regex;
 use serde::Serialize;
 
+use self::rewrite::Edit;
 use crate::shell::{self, Command, Item, Word};
 
 /// What to do differently, and why.
@@ -67,6 +69,29 @@ const INFO: [&str; 12] = [
 
 /// Suggestions for a shell line; none if it is fine or can't be read.
 pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
+    read(line).0
+}
+
+/// Suggestions for a shell line, and the line to run in its place: with everything replaced that a
+/// hook should refuse, if there is something and all of it can be.
+pub(crate) fn suggest_line(line: &str) -> (Vec<Suggestion>, Option<String>) {
+    let (suggestions, edits) = read(line);
+    let line = edits
+        .filter(|edits| !edits.is_empty())
+        .and_then(|edits| rewrite::apply(line, edits))
+        // Refusing it again would lead nowhere.
+        .filter(|line| suggest(line).iter().all(|suggestion| !suggestion.refuse));
+    (suggestions, line)
+}
+
+/// Suggestions for a line, and how to replace what should be refused, each with the name of its job.
+/// `None` if that isn't possible.
+fn read(line: &str) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
+    let mut edits = Some(Vec::new());
+    let mut add = |edit: Option<Edit>, name: &str| match (&mut edits, edit) {
+        (Some(edits), Some(edit)) => edits.push((edit, name.to_owned())),
+        (edits, _) => *edits = None,
+    };
     let mut found = Vec::new();
     if let Some(items) = shell::parse(line) {
         check(&items, false, 0, &mut found);
@@ -76,15 +101,27 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
     let mut names = Vec::new();
     for finding in found {
         let suggestion = match finding {
-            Finding::Wait(suggestion) => suggestion,
+            Finding::Wait(suggestion, edit) => {
+                if suggestion.refuse {
+                    add(edit, "");
+                }
+                suggestion
+            }
             Finding::Pipe(mut pipe) => {
                 let suggestion = pipe.suggestion();
+                let edits = std::mem::take(&mut pipe.edits);
                 if pipes.contains(&suggestion) {
+                    for edit in edits {
+                        add(edit, &pipe.task);
+                    }
                     continue;
                 }
                 pipes.push(suggestion);
                 pipe.task = unused_name(pipe.task, &names);
                 names.push(pipe.task.clone());
+                for edit in edits {
+                    add(edit, &pipe.task);
+                }
                 pipe.suggestion()
             }
         };
@@ -98,7 +135,7 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
             suggestions.push(suggestion);
         }
     }
-    suggestions
+    (suggestions, edits)
 }
 
 /// The name, or the first of `name-b`, `name-c` and so on if other jobs have it: `ow read NAME` would
@@ -116,7 +153,8 @@ fn unused_name(name: String, names: &[String]) -> String {
 /// Something found in a line.
 #[derive(Debug)]
 enum Finding {
-    Wait(Suggestion),
+    /// With how to replace it.
+    Wait(Suggestion, Option<Edit>),
     Pipe(Pipe),
 }
 
@@ -132,6 +170,8 @@ struct Pipe {
     /// The filters as written, unless `--tail` does.
     views: Vec<View>,
     in_loop: bool,
+    /// How to replace each pipeline, if that is possible.
+    edits: Vec<Option<Edit>>,
 }
 
 #[derive(Debug)]
@@ -187,6 +227,7 @@ fn add_pipe(found: &mut Vec<Finding>, pipe: Pipe, again: bool) {
         && (&last.task, &last.run) == (&pipe.task, &pipe.run)
     {
         last.views.extend(pipe.views);
+        last.edits.extend(pipe.edits);
     } else {
         found.push(Finding::Pipe(pipe));
     }
@@ -208,15 +249,22 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
     let mut stopped = false;
     // The option outside each subshell, which can't change it.
     let mut outside = Vec::new();
+    // Whether this is a condition, whose exit code decides on something.
+    let mut tested = false;
     for (at, item) in items.iter().enumerate() {
         let rest = &items[at + 1..];
+        tested = match item {
+            Item::If | Item::Loop(..) => true,
+            Item::Then | Item::LoopBody => false,
+            _ => tested,
+        };
         if let Some(facts) = loops.last_mut() {
             facts.add(item, matches!(rest.first(), Some(Item::And | Item::Or)));
         }
         // What runs in the background isn't waited for.
         let background = rest.first() == Some(&Item::Background);
         match item {
-            Item::Loop(_) => {
+            Item::Loop(..) => {
                 slept = false;
                 loops.push(LoopFacts::default());
                 starts.push(at);
@@ -228,11 +276,7 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                     && !background
                     && !output_is_used(rest)
                 {
-                    found.extend(
-                        facts
-                            .suggestion(stopped, &items[start..at])
-                            .map(Finding::Wait),
-                    );
+                    found.extend(facts.suggestion(stopped, &items[start..at]));
                 }
             }
             Item::Pipeline(pipeline) => {
@@ -242,7 +286,7 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                     && let Some(check) = looks_at(pipeline)
                     && !(stopped && check.is_process())
                 {
-                    found.push(Finding::Wait(sleep_then_check(check)));
+                    found.push(Finding::Wait(sleep_then_check(check), None));
                 }
                 stopped |= pipeline.iter().any(stops_process);
                 slept = sleeps(pipeline).map_or(slept && only_moves(pipeline), |seconds| {
@@ -254,14 +298,18 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
                     pipefail = on;
                 }
                 if !pipefail && !background && !reads_pipestatus(rest) {
-                    let pipe = filtered(pipeline, !loops.is_empty());
+                    let is_used = rewrite::exit_code_is_used(pipeline, tested, rest);
+                    let pipe = filtered(pipeline, !loops.is_empty(), is_used);
                     let is_pipe = pipe.is_some();
                     if let Some(pipe) = pipe {
                         add_pipe(found, pipe, piped);
                     }
                     let prints = |command| program(command).is_some_and(|(name, _)| name == "echo");
                     piped = is_pipe || (piped && pipeline.iter().all(prints));
-                    found.extend(filtered_wait(pipeline).map(Finding::Wait));
+                    found.extend(filtered_wait(pipeline).map(|suggestion| {
+                        let edit = Edit::without_filters(pipeline).filter(|_| !is_used);
+                        Finding::Wait(suggestion, edit)
+                    }));
                 } else {
                     piped = false;
                 }
@@ -276,14 +324,11 @@ fn check(items: &[Item], mut pipefail: bool, depth: usize, found: &mut Vec<Findi
             }
             Item::Background => slept = false,
             Item::SubshellStart => outside.push(pipefail),
-            Item::SubshellEnd(script) => {
+            Item::SubshellEnd(script, start) => {
                 pipefail = outside.pop().unwrap_or(pipefail);
-                if !pipefail && let Some(Item::Pipeline(pipeline)) = rest.first() {
-                    let after = &rest[1..];
-                    if after.first() != Some(&Item::Background) && !reads_pipestatus(after) {
-                        let pipe = filtered_group(&items[..at], script, pipeline);
-                        found.extend(pipe.map(Finding::Pipe));
-                    }
+                if !pipefail {
+                    let pipe = filtered_group(&items[..at], script, *start, tested, rest);
+                    found.extend(pipe.map(Finding::Pipe));
                 }
             }
             Item::LoopBody
@@ -539,7 +584,7 @@ impl LoopFacts {
     }
 
     /// `stopped` says whether the script has stopped a process; `items` is the loop.
-    fn suggestion(&self, stopped: bool, items: &[Item]) -> Option<Suggestion> {
+    fn suggestion(&self, stopped: bool, items: &[Item]) -> Option<Finding> {
         if !self.sleeps || self.other || self.acts {
             return None;
         }
@@ -577,12 +622,16 @@ impl LoopFacts {
         } else {
             wait_for_job(waited_command(items).as_ref())
         };
-        Some(Suggestion {
+        let suggestion = Suggestion {
             code: "wait_loop",
             why: why.to_owned(),
             instead,
-            refuse: check == Check::Job || wait.is_some_and(|wait| wait.exact),
-        })
+            refuse: check == Check::Job || wait.as_ref().is_some_and(|wait| wait.exact),
+        };
+        let edit = wait
+            .filter(|_| check != Check::Job)
+            .and_then(|wait| Edit::of_loop(items, wait.command));
+        Some(Finding::Wait(suggestion, edit))
     }
 }
 
@@ -934,8 +983,21 @@ fn view(filters: &[Command]) -> Option<View> {
 }
 
 /// A subshell that ends with a build or test and whose output goes through a filter:
-/// `(cd app && make) | tail`. `before` is what comes before its end, and `script` what is in it.
-fn filtered_group(before: &[Item], script: &str, pipeline: &[Command]) -> Option<Pipe> {
+/// `(cd app && make) | tail`. `before` is what comes before its end, `script` what is in it, `start` where it
+/// starts, and `rest` what follows. `tested` says whether it is a condition.
+fn filtered_group(
+    before: &[Item],
+    script: &str,
+    start: Option<usize>,
+    tested: bool,
+    rest: &[Item],
+) -> Option<Pipe> {
+    let (Item::Pipeline(pipeline), rest) = rest.split_first()? else {
+        return None;
+    };
+    if rest.first() == Some(&Item::Background) || reads_pipestatus(rest) {
+        return None;
+    }
     let (group, filters) = pipeline.split_first()?;
     let filter = last_filter(filters)?;
     let Some(Item::Pipeline(last)) = before.last() else {
@@ -949,6 +1011,8 @@ fn filtered_group(before: &[Item], script: &str, pipeline: &[Command]) -> Option
     }
     let (task, _) = build(last)?;
     let run = format!("-- bash -c '{}'", script.replace('\'', r"'\''"));
+    let edit = Edit::of_job(pipeline, &run, start)
+        .filter(|_| start.is_some() && !rewrite::exit_code_is_used(pipeline, tested, rest));
     Some(Pipe {
         what: "the commands in parentheses".to_owned(),
         filter: filter.to_owned(),
@@ -956,6 +1020,7 @@ fn filtered_group(before: &[Item], script: &str, pipeline: &[Command]) -> Option
         run,
         views: view(filters).into_iter().collect(),
         in_loop: false,
+        edits: vec![edit],
     })
 }
 
@@ -1025,16 +1090,19 @@ fn has_script_ending(path: &str) -> bool {
         .any(|end| path.ends_with(end))
 }
 
-/// A build or test whose output goes through a filter.
-fn filtered(pipeline: &[Command], in_loop: bool) -> Option<Pipe> {
+/// A build or test whose output goes through a filter. `is_used` says whether something depends on the
+/// filter's exit code.
+fn filtered(pipeline: &[Command], in_loop: bool, is_used: bool) -> Option<Pipe> {
     let (first, filters) = pipeline.split_first()?;
     let filter = last_filter(filters)?;
     let (task, name) = build(first)?;
+    let run = as_arguments(first);
     Some(Pipe {
+        edits: vec![Edit::of_job(pipeline, &run, None).filter(|_| !is_used)],
         what: format!("`{name}`"),
         filter: filter.to_owned(),
         task: task.to_owned(),
-        run: as_arguments(first),
+        run,
         views: view(filters).into_iter().collect(),
         in_loop,
     })
@@ -1074,12 +1142,17 @@ fn as_arguments(command: &Command) -> String {
         .words
         .iter()
         .position(|word| !is_assignment(word))
-        .unwrap_or(0);
+        .unwrap_or(command.words.len());
     let (variables, words) = command.words.split_at(split);
     let mut text = String::new();
     for variable in variables {
         text.push_str("--env ");
-        text.push_str(&variable.raw);
+        // Setting a variable doesn't split its value, but an argument is split.
+        if !variable.expansions.is_empty() && rewrite::is_bare(&variable.raw) {
+            text.extend(["\"", &variable.raw, "\""]);
+        } else {
+            text.push_str(&variable.raw);
+        }
         text.push(' ');
     }
     text.push_str("--");
@@ -1278,7 +1351,7 @@ fn inner_script(command: &Command) -> Option<(Vec<Item>, bool)> {
         at += if takes_value { 2 } else { 1 };
     }
     let script = arguments.get(at).filter(|_| has_script)?;
-    let items = shell::parse(&script.text)?;
+    let items = shell::parse_inner(&script.text)?;
     Some((items, pipefail_option(&arguments[..at]).unwrap_or(false)))
 }
 
@@ -1418,7 +1491,7 @@ mod tests {
             ),
             (
                 "for f in a b; do OUT=$f cargo test | tail; done",
-                "--env OUT=$f -- cargo test` in place of the pipeline, inside the loop",
+                "--env \"OUT=$f\" -- cargo test` in place of the pipeline, inside the loop",
             ),
             (
                 "make | grep x | sort > \"$d/a b\"; wc -l \"$d/a b\"",

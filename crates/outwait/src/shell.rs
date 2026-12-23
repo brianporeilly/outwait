@@ -16,6 +16,23 @@ pub(crate) struct Word {
     pub(crate) expansions: Vec<String>,
 }
 
+/// Where something starts and ends in the line, in bytes.
+pub(crate) type Span = (usize, usize);
+
+/// Where a command's stderr goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Stderr {
+    /// Where the shell's goes.
+    #[default]
+    Own,
+    /// With stdout: `2>&1` or `|&`.
+    Joined,
+    /// `2>/dev/null`.
+    Null,
+    /// The outputs are joined in another way.
+    Other,
+}
+
 /// One command of a pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Command {
@@ -31,6 +48,9 @@ pub(crate) struct Command {
     pub(crate) discards: bool,
     /// `> file` or `>> file` as written, if that is all that redirects it.
     pub(crate) output: Option<String>,
+    pub(crate) stderr: Stderr,
+    /// Where it is, with its redirections. `None` if it isn't in the line in this form.
+    pub(crate) span: Option<Span>,
 }
 
 /// How a loop starts.
@@ -48,7 +68,8 @@ pub(crate) enum Item {
     /// or `done > file`, has no words.
     Pipeline(Vec<Command>),
     /// `while`, `until` or `for`; what follows is its condition, then its body.
-    Loop(Loop),
+    /// With where all of it is, up to `done`.
+    Loop(Loop, Option<Span>),
     /// `do`: the loop's condition ends and its body starts.
     LoopBody,
     /// `done`.
@@ -70,7 +91,8 @@ pub(crate) enum Item {
     /// `(`: a subshell starts.
     SubshellStart,
     /// `)`, with the script of the subshell as written. One that belongs to a `case` pattern has no script.
-    SubshellEnd(String),
+    /// With where the subshell starts.
+    SubshellEnd(String, Option<usize>),
 }
 
 /// How deep substitutions may nest.
@@ -78,15 +100,22 @@ const MAX_DEPTH: usize = 8;
 
 /// Reads a script.
 pub(crate) fn parse(script: &str) -> Option<Vec<Item>> {
-    parse_nested(script, 0)
+    parse_nested(script, Some(0), 0)
 }
 
-fn parse_nested(script: &str, depth: usize) -> Option<Vec<Item>> {
+/// Reads a script that isn't in the line as it is, such as that of `sh -c`. Nothing in it has a place.
+pub(crate) fn parse_inner(script: &str) -> Option<Vec<Item>> {
+    parse_nested(script, None, 0)
+}
+
+/// `base` is where the script starts in the line.
+fn parse_nested(script: &str, base: Option<usize>, depth: usize) -> Option<Vec<Item>> {
     if depth > MAX_DEPTH {
         return None;
     }
     let mut parser = Parser {
         rest: script,
+        end: base.map(|base| base + script.len()),
         depth,
         items: Vec::new(),
         pipeline: Vec::new(),
@@ -94,6 +123,7 @@ fn parse_nested(script: &str, depth: usize) -> Option<Vec<Item>> {
         heredocs: Vec::new(),
         fd: None,
         subshells: Vec::new(),
+        loops: Vec::new(),
     };
     parser.run()?;
     Some(parser.items)
@@ -101,6 +131,8 @@ fn parse_nested(script: &str, depth: usize) -> Option<Vec<Item>> {
 
 struct Parser<'a> {
     rest: &'a str,
+    /// Where the script ends in the line.
+    end: Option<usize>,
     depth: usize,
     items: Vec<Item>,
     pipeline: Vec<Command>,
@@ -112,6 +144,8 @@ struct Parser<'a> {
     fd: Option<String>,
     /// What follows each open `(`.
     subshells: Vec<&'a str>,
+    /// The place in `items` of each open loop.
+    loops: Vec<usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -125,6 +159,17 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Where `rest` starts in the line.
+    fn at(&self) -> Option<usize> {
+        self.end.map(|end| end - self.rest.len())
+    }
+
+    /// The command goes on up to here; `start` is where the last part of it starts.
+    fn extend(&mut self, start: Option<usize>) {
+        let start = self.command.span.map(|span| span.0).or(start);
+        self.command.span = start.zip(self.at());
+    }
+
     fn next(&mut self) -> Option<char> {
         let c = self.rest.chars().next()?;
         self.rest = &self.rest[c.len_utf8()..];
@@ -134,6 +179,7 @@ impl<'a> Parser<'a> {
     fn run(&mut self) -> Option<()> {
         loop {
             self.skip_blanks();
+            let at = self.at();
             if self.rest.is_empty() {
                 self.end_pipeline();
                 // A here-document without its text is cut off.
@@ -150,13 +196,17 @@ impl<'a> Parser<'a> {
                 self.rest = &self.rest[self.rest.find('\n').unwrap_or(self.rest.len())..];
             } else if self.rest.starts_with(['<', '>']) || self.rest.starts_with("&>") {
                 self.redirection()?;
+                self.extend(at);
             } else if self.eat("&&") {
                 self.end_pipeline();
                 self.items.push(Item::And);
             } else if self.eat("||") {
                 self.end_pipeline();
                 self.items.push(Item::Or);
-            } else if self.eat("|&") || self.eat("|") {
+            } else if self.eat("|&") {
+                self.command.stderr = Stderr::Joined;
+                self.end_command();
+            } else if self.eat("|") {
                 self.end_command();
             } else if self.eat(";") {
                 self.end_pipeline();
@@ -171,15 +221,18 @@ impl<'a> Parser<'a> {
                 self.end_pipeline();
                 let start = self.subshells.pop().unwrap_or(self.rest);
                 let script = start[..start.len() - self.rest.len()].trim_end_matches(')');
-                self.items.push(Item::SubshellEnd(script.trim().to_owned()));
+                let start = self.end.map(|end| end - start.len() - 1);
+                self.items
+                    .push(Item::SubshellEnd(script.trim().to_owned(), start));
             } else {
                 let word = self.word()?;
                 // `2>file`: the number belongs to the redirection.
                 let is_fd = !word.raw.is_empty() && word.raw.bytes().all(|b| b.is_ascii_digit());
                 if is_fd && self.rest.starts_with(['<', '>']) {
                     self.fd = Some(word.raw);
+                    self.extend(at);
                 } else {
-                    self.push(word);
+                    self.push(word, at);
                 }
             }
         }
@@ -195,7 +248,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Adds a word, unless it is a keyword where a command may start.
-    fn push(&mut self, word: Word) {
+    fn push(&mut self, word: Word, at: Option<usize>) {
         if self.command.words.is_empty() {
             if !self.pipeline.is_empty()
                 && matches!(&*word.raw, "{" | "if" | "while" | "until" | "for")
@@ -204,18 +257,28 @@ impl<'a> Parser<'a> {
             }
             match word.raw.as_str() {
                 "while" | "until" | "for" => {
-                    self.items.push(Item::Loop(match word.raw.as_str() {
+                    let kind = match word.raw.as_str() {
                         "while" => Loop::While,
                         "until" => Loop::Until,
                         _ => Loop::For,
-                    }));
+                    };
+                    self.loops.push(self.items.len());
+                    self.items.push(Item::Loop(kind, at.zip(at)));
                     // `for x in ...` runs no command of its own; `for` stays as its name.
                     if word.raw != "for" {
                         return;
                     }
                 }
                 "do" => return self.items.push(Item::LoopBody),
-                "done" => return self.items.push(Item::LoopEnd),
+                "done" => {
+                    let end = self.at();
+                    if let Some(at) = self.loops.pop()
+                        && let Item::Loop(_, span) = &mut self.items[at]
+                    {
+                        *span = span.map(|span| span.0).zip(end);
+                    }
+                    return self.items.push(Item::LoopEnd);
+                }
                 "if" | "elif" => return self.items.push(Item::If),
                 "then" => return self.items.push(Item::Then),
                 "fi" => return self.items.push(Item::Fi),
@@ -229,6 +292,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.command.words.push(word);
+        self.extend(at);
     }
 
     fn end_command(&mut self) {
@@ -282,8 +346,15 @@ impl<'a> Parser<'a> {
                         (writes && !self.command.redirected).then(|| format!("{operator} {raw}"));
                     self.command.redirected = true;
                 }
+                let stderr = fd.as_ref().is_some_and(|fd| fd == "2");
                 let is_stdout = !operator.starts_with('<') && fd.is_none_or(|fd| fd == "1");
                 self.command.discards |= is_null && is_stdout;
+                self.command.stderr = match (is_fd, stderr) {
+                    (true, true) if operator == ">&" && target == "1" => Stderr::Joined,
+                    (true, _) => Stderr::Other,
+                    (false, true) if is_null => Stderr::Null,
+                    _ => self.command.stderr,
+                };
                 return Some(());
             }
         }
@@ -370,15 +441,16 @@ impl<'a> Parser<'a> {
             self.until_paren()?;
             self.eat(")").then_some(())?;
         } else if self.eat("$(") {
+            let at = self.at();
             let script = self.until_paren()?;
-            word.nested.push(parse_nested(script, self.depth + 1)?);
+            word.nested.push(parse_nested(script, at, self.depth + 1)?);
         } else if self.eat("${") {
             let end = self.rest.find('}')?;
             self.rest = &self.rest[end + 1..];
         } else if self.eat("`") {
             let end = self.rest.find('`')?;
             word.nested
-                .push(parse_nested(&self.rest[..end], self.depth + 1)?);
+                .push(parse_nested(&self.rest[..end], None, self.depth + 1)?);
             self.rest = &self.rest[end + 1..];
         } else {
             self.next();
@@ -427,7 +499,7 @@ mod tests {
         let items: Vec<String> = items
             .iter()
             .map(|item| match item {
-                Item::Loop(_) => "[".to_owned(),
+                Item::Loop(..) => "[".to_owned(),
                 Item::LoopBody => "do".to_owned(),
                 Item::LoopEnd => "]".to_owned(),
                 Item::If => "if".to_owned(),
@@ -438,7 +510,7 @@ mod tests {
                 Item::Or => "||".to_owned(),
                 Item::Background => "&".to_owned(),
                 Item::SubshellStart => "(".to_owned(),
-                Item::SubshellEnd(_) => ")".to_owned(),
+                Item::SubshellEnd(..) => ")".to_owned(),
                 Item::Pipeline(commands) => {
                     let commands: Vec<String> = commands
                         .iter()
@@ -490,7 +562,13 @@ mod tests {
             panic!("{items:?}")
         };
         let words = &commands[0].words;
-        assert_eq!(words[0].nested, [parse("a | b").unwrap()]);
+        let [Item::Pipeline(nested)] = words[0].nested[0].as_slice() else {
+            panic!("{words:?}")
+        };
+        // Their place is that in the whole line.
+        let spans: Vec<_> = nested.iter().map(|command| command.span).collect();
+        assert_eq!(spans, [Some((5, 6)), Some((9, 10))]);
+        assert_eq!(commands[0].span, Some((0, 20)));
         assert_eq!(words[2].raw, "'d e'");
     }
 
