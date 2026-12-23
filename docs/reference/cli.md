@@ -534,7 +534,8 @@ Not flagged, because `ow` can't help or isn't needed:
 It looks into `sh -c '...'`, `$(...)` and the command of `ow run`.
 
 Every filtered build or test in the line gets its own suggestion, except when the same command runs twice in a
-row with different filters. The filters of the line are suggested for `ow read`, with `--io pipes` for the job:
+row with different filters. Each has another job name (`bench`, `bench-b`), so that `ow read` finds the output of
+each. The filters of the line are suggested for `ow read`, with `--io pipes` for the job:
 some programs, such as `dotnet`, format their output differently for a terminal.
 
 Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
@@ -563,6 +564,10 @@ there may be nothing else to run
 
 The same goes for `while !`, a check before `break` in a `for` or `while true` loop, and a line in a file `||` the end
 of a process. A `grep` pattern is rewritten for `--until`.
+
+One difference remains: `pgrep` looks once, before the wait, so a matching process that starts later isn't waited
+for. With `pgrep -f`, which usually names one command that already runs, the loop is refused all the same: it may
+match its own shell and never end.
 
 **`--hook`** acts as an agent's pre-tool-use hook. It reads the hook's JSON from stdin and checks
 `tool_input.command`. If there is a suggestion with `refuse`, it prints it on stderr and exits with 2, which refuses the

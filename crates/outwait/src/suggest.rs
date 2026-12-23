@@ -72,10 +72,21 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
         check(&items, false, 0, &mut found);
     }
     let mut suggestions: Vec<Suggestion> = Vec::new();
+    let mut pipes = Vec::new();
+    let mut names = Vec::new();
     for finding in found {
         let suggestion = match finding {
             Finding::Wait(suggestion) => suggestion,
-            Finding::Pipe(pipe) => pipe.suggestion(),
+            Finding::Pipe(mut pipe) => {
+                let suggestion = pipe.suggestion();
+                if pipes.contains(&suggestion) {
+                    continue;
+                }
+                pipes.push(suggestion);
+                pipe.task = unused_name(pipe.task, &names);
+                names.push(pipe.task.clone());
+                pipe.suggestion()
+            }
         };
         // Each pipeline has its own, so that one refusal is enough for the line. Waits have the same,
         // unless there is a command for them.
@@ -88,6 +99,18 @@ pub(crate) fn suggest(line: &str) -> Vec<Suggestion> {
         }
     }
     suggestions
+}
+
+/// The name, or the first of `name-b`, `name-c` and so on if other jobs have it: `ow read NAME` would
+/// only show the latest of them. Not `name-2`, which is the id of the second job called `name`.
+fn unused_name(name: String, names: &[String]) -> String {
+    if !names.contains(&name) {
+        return name;
+    }
+    ('b'..='z')
+        .map(|letter| format!("{name}-{letter}"))
+        .find(|other| !names.contains(other))
+        .unwrap_or(name)
 }
 
 /// Something found in a line.
@@ -1441,6 +1464,14 @@ mod tests {
         assert!(both[0].contains("-- tools/build.sh`"), "{both:?}");
         assert!(both[1].contains("-- tools/test.sh`"), "{both:?}");
         assert_eq!(of("make | tail; make | head").len(), 1);
+        // `ow read` must find the output of each.
+        let runs = of("A=1 ./bench.sh | grep x; A=2 ./bench.sh | grep x; ./bench.sh | tail");
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert!(runs[0].contains("--name bench --wait"), "{runs:?}");
+        assert!(runs[0].contains("`ow read bench "), "{runs:?}");
+        assert!(runs[1].contains("--name bench-b --wait"), "{runs:?}");
+        assert!(runs[1].contains("`ow read bench-b "), "{runs:?}");
+        assert!(runs[2].contains("--name bench-c --wait"), "{runs:?}");
         // The second run may give another result.
         assert_eq!(of("make | grep a; git pull; make | grep b").len(), 2);
         assert_eq!(
