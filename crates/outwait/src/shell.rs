@@ -27,6 +27,8 @@ pub(crate) struct Command {
     pub(crate) redirected: bool,
     /// Whether its output goes to `/dev/null`.
     pub(crate) discards: bool,
+    /// `> file` or `>> file` as written, if that is all that redirects it.
+    pub(crate) output: Option<String>,
 }
 
 /// A script as a flat list, in order.
@@ -241,11 +243,19 @@ impl<'a> Parser<'a> {
         for operator in ["&>>", "&>", ">>", ">&", ">|", "<&", "<>", ">", "<"] {
             if self.eat(operator) {
                 self.skip_blanks();
-                let target = self.word()?.text;
+                let Word {
+                    text: target, raw, ..
+                } = self.word()?;
                 let is_fd = operator.ends_with('&')
                     && target.bytes().all(|b| b.is_ascii_digit() || b == b'-');
                 let is_null = target == "/dev/null";
-                self.command.redirected |= !is_fd && !is_null;
+                let writes =
+                    matches!(operator, ">" | ">>") && fd.as_ref().is_none_or(|fd| fd == "1");
+                if !is_fd && !is_null {
+                    self.command.output =
+                        (writes && !self.command.redirected).then(|| format!("{operator} {raw}"));
+                    self.command.redirected = true;
+                }
                 let is_stdout = !operator.starts_with('<') && fd.is_none_or(|fd| fd == "1");
                 self.command.discards |= is_null && is_stdout;
                 return Some(());

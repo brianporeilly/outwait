@@ -487,8 +487,8 @@ Not flagged, because `ow` can't help or isn't needed:
 - loops that do more than look and wait, such as retrying a command or stopping a process, and waits for a
   process that the line stopped;
 - waits for locks, sockets, devices and documents (`PLAN.md`), which aren't the output of a command;
-- a pipe that does more than show output: one that writes a file (`tee build.log`, `> out.txt`, `sed` with
-  `w`), has another program in it (`jq`), or is only after the exit code of `grep -q`;
+- a pipe that does more than show output or write what it shows to a file at its end (`| sort > errors.txt`): one
+  that writes a file elsewhere (`tee build.log`, `sed` with `w`), has another program in it (`jq`), or is only after the exit code of `grep -q`;
 - what runs in the background with `&`;
 - a build that reads its input from a file or pipe, or writes to a file, which `ow run` wouldn't do;
 - `--help`, `--version` and the like;
@@ -496,6 +496,10 @@ Not flagged, because `ow` can't help or isn't needed:
 - lines it can't read.
 
 It looks into `sh -c '...'`, `$(...)` and the command of `ow run`.
+
+Every filtered build or test in the line gets its own suggestion, except when the same command runs twice in a
+row with different filters. The filters of the line are suggested for `ow read`, with `--io pipes` for the job:
+some programs, such as `dotnet`, format their output differently for a terminal.
 
 Human output is two lines per suggestion, `why` and `Instead: ...`. JSON:
 
