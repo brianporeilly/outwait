@@ -21,6 +21,8 @@ pub(crate) struct Word {
 pub(crate) struct Command {
     /// Without redirections.
     pub(crate) words: Vec<Word>,
+    /// Whether `!` is before it.
+    pub(crate) negated: bool,
     /// Whether it reads its input from somewhere or writes to a file, or starts a group, loop or
     /// `if` in a pipe, which does more than this command. Joining outputs (`2>&1`) and
     /// `/dev/null` don't count.
@@ -31,6 +33,14 @@ pub(crate) struct Command {
     pub(crate) output: Option<String>,
 }
 
+/// How a loop starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Loop {
+    While,
+    Until,
+    For,
+}
+
 /// A script as a flat list, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -38,7 +48,7 @@ pub(crate) enum Item {
     /// or `done > file`, has no words.
     Pipeline(Vec<Command>),
     /// `while`, `until` or `for`; what follows is its condition, then its body.
-    LoopStart,
+    Loop(Loop),
     /// `do`: the loop's condition ends and its body starts.
     LoopBody,
     /// `done`.
@@ -47,10 +57,14 @@ pub(crate) enum Item {
     If,
     /// `then`.
     Then,
+    /// `else`.
+    Else,
     /// `fi`.
     Fi,
-    /// `&&` or `||` between the pipelines before and after it.
-    AndOr,
+    /// `&&` between the pipelines before and after it.
+    And,
+    /// `||`.
+    Or,
     /// `&` after what comes before it.
     Background,
     /// `(`: a subshell starts.
@@ -136,9 +150,12 @@ impl<'a> Parser<'a> {
                 self.rest = &self.rest[self.rest.find('\n').unwrap_or(self.rest.len())..];
             } else if self.rest.starts_with(['<', '>']) || self.rest.starts_with("&>") {
                 self.redirection()?;
-            } else if self.eat("&&") || self.eat("||") {
+            } else if self.eat("&&") {
                 self.end_pipeline();
-                self.items.push(Item::AndOr);
+                self.items.push(Item::And);
+            } else if self.eat("||") {
+                self.end_pipeline();
+                self.items.push(Item::Or);
             } else if self.eat("|&") || self.eat("|") {
                 self.end_command();
             } else if self.eat(";") {
@@ -187,7 +204,11 @@ impl<'a> Parser<'a> {
             }
             match word.raw.as_str() {
                 "while" | "until" | "for" => {
-                    self.items.push(Item::LoopStart);
+                    self.items.push(Item::Loop(match word.raw.as_str() {
+                        "while" => Loop::While,
+                        "until" => Loop::Until,
+                        _ => Loop::For,
+                    }));
                     // `for x in ...` runs no command of its own; `for` stays as its name.
                     if word.raw != "for" {
                         return;
@@ -198,7 +219,12 @@ impl<'a> Parser<'a> {
                 "if" | "elif" => return self.items.push(Item::If),
                 "then" => return self.items.push(Item::Then),
                 "fi" => return self.items.push(Item::Fi),
-                "else" | "!" | "{" | "}" | "time" => return,
+                "else" => return self.items.push(Item::Else),
+                "!" => {
+                    self.command.negated = !self.command.negated;
+                    return;
+                }
+                "{" | "}" | "time" => return,
                 _ => {}
             }
         }
@@ -401,13 +427,15 @@ mod tests {
         let items: Vec<String> = items
             .iter()
             .map(|item| match item {
-                Item::LoopStart => "[".to_owned(),
+                Item::Loop(_) => "[".to_owned(),
                 Item::LoopBody => "do".to_owned(),
                 Item::LoopEnd => "]".to_owned(),
                 Item::If => "if".to_owned(),
                 Item::Then => "then".to_owned(),
+                Item::Else => "else".to_owned(),
                 Item::Fi => "fi".to_owned(),
-                Item::AndOr => "&&".to_owned(),
+                Item::And => "&&".to_owned(),
+                Item::Or => "||".to_owned(),
                 Item::Background => "&".to_owned(),
                 Item::SubshellStart => "(".to_owned(),
                 Item::SubshellEnd(_) => ")".to_owned(),

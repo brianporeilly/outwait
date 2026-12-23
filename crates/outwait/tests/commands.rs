@@ -1668,8 +1668,8 @@ fn suggest_as_a_hook() {
     assert!(!stderr(&refused).contains("sleeps"));
     assert_eq!(stdout(&refused), "");
     for fine in [
-        // What it waits for may already run without `ow`.
-        r#"{"tool_name":"Bash","tool_input":{"command":"until ! pgrep -f x; do sleep 5; done"}}"#,
+        // The suggested wait may end earlier.
+        r#"{"tool_name":"Bash","tool_input":{"command":"until ! pgrep x; do sleep 5; done"}}"#,
         r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
         r#"{"tool_name":"Read","tool_input":{"file_path":"x"}}"#,
     ] {
