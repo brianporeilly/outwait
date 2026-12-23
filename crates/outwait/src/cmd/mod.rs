@@ -8,6 +8,7 @@ pub(crate) mod run;
 pub(crate) mod status;
 pub(crate) mod suggest;
 pub(crate) mod wait;
+mod wait_outside;
 pub(crate) mod watch;
 
 use outwait_core::job::{self, JobDir};

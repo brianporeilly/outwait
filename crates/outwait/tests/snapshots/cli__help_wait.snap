@@ -6,13 +6,21 @@ Wait until a job's command exits, or a condition holds, then report.
 
 Ends at the first of: a line matching `--fail-on`, a line matching `--until`, the command's exit, `--stall` without output, and `--timeout` (9 minutes unless set; `none`: no limit). Lines are matched as `read` shows them, without color, from `--since` on. Exits with the command's exit code (128+N if signal N ended it, 127 if it couldn't start), 0 for `--until`, 1 for `--fail-on`, 124 for a stall or timeout and 125 if outwait failed.
 
-Usage: outwait wait [OPTIONS] <ID>
+`--pid` and `--file` wait for something that `ow run` didn't start: for processes to end, or for a line in a file. The exit code of such a process can't be known; prefer `ow run`.
+
+Usage: outwait wait [OPTIONS] [ID]
 
 Arguments:
-  <ID>
+  [ID]
           Job id, or a name for that name's latest job
 
 Options:
+      --pid [<PID>...]
+          Wait until none of these processes runs, for example `--pid $(pgrep -f 'make test')`. With `--file` and `--until`, exits with 1 if they end before a line matches
+
+      --file <FILE>
+          Match `--until` and `--fail-on` against this file, which needn't exist yet, and use its growth for `--stall`. Without these and `--pid`, wait until it has content
+
       --until <REGEX>
           Stop waiting when a line of output matches this regular expression (exits with 0)
 
@@ -36,7 +44,7 @@ Options:
           [default: 16K]
 
       --since <CURSOR>
-          Match output from this cursor on (from an earlier `wait`, `read` or `status`)
+          Match output from this cursor on (from an earlier `wait`, `read` or `status`); a byte offset with `--file`
           
           [default: 0]
 

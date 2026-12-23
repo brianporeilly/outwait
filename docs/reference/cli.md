@@ -242,6 +242,42 @@ warning: the command exited but left 1 process running (pid 41301); stop it with
 
 JSON is the [job report](#job-report) with `fired` and `tail`.
 
+### Waiting for something that isn't a job
+
+`--pid` and `--file`, in place of the job id, wait for something that `ow run` didn't start
+([ADR 0020](../explanation/decisions/0020-wait-for-what-ow-did-not-start.md)). Prefer `ow run`: it keeps the
+exit code and all of the output.
+
+```sh
+ow wait --pid $(pgrep -f 'make test') --timeout 100s
+ow wait --file server.log --until 'listening on' --fail-on 'error' --timeout 100s
+ow wait --file build.log --until '^EXIT' --pid 4711 --timeout 100s
+```
+
+| `fired` | When | Exit code |
+| --- | --- | --- |
+| `fail_match`, `match` | A line of the file matches `--fail-on` or `--until`. | 1, 0 |
+| `ended` | None of the processes runs. | 0, or 1 if a line for `--until` never came |
+| `content` | The file has content. Only without `--pid`, `--until`, `--fail-on` and `--stall`. | 0 |
+| `stall` | `--stall` passed and the file didn't grow. | 124 |
+| `timeout` | `--timeout` passed (9 minutes by default). | 124 |
+
+- **The exit code of a process can't be known**, so `ended` doesn't mean that it succeeded.
+- `--pid` takes any number of pids. Without any, as when `pgrep` finds nothing, or if none runs, the wait ends
+  at once. A pid that is used again by a new process counts as ended.
+- `pgrep -f` also finds the shell that runs the line. `ow` doesn't wait for processes that run it, and
+  says so in a note (`own` in JSON).
+- The file needn't exist yet, and may start over (`> file`). Only a regular file works. Its lines are matched
+  as described under [Matching](#matching); `--since` and `match.cursor` are byte offsets.
+- `--tail` and `--max-bytes` apply to the lines of the file from `--since` on.
+
+JSON, with `running` only for `--pid`, and `file` and `tail` only for `--file`:
+
+```json
+{"v":1,"fired":"match","file":"server.log","size":912,"match":{"text":"listening on :8080","partial":false,
+  "cursor":912},"timeout_s":100.0,"tail":["starting","listening on :8080"]}
+```
+
 ## `ow status`
 
 Reports a job without its output text. Human output is a few labelled lines (state, exit, elapsed

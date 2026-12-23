@@ -66,6 +66,24 @@ fn select(procs: &[Proc], command: u32, supervisor: Option<u32>, me: u32) -> Vec
     members.into_iter().collect()
 }
 
+/// The pids of all live processes. Not zombies, which have ended.
+pub(crate) fn alive() -> io::Result<BTreeSet<u32>> {
+    Ok(snapshot()?.into_iter().map(|p| p.pid).collect())
+}
+
+/// The caller, its parent, that one's parent, and so on.
+pub(crate) fn ancestors() -> io::Result<BTreeSet<u32>> {
+    let procs = snapshot()?;
+    let mut found = BTreeSet::new();
+    let mut next = Some(std::process::id());
+    while let Some(pid) = next
+        && found.insert(pid)
+    {
+        next = procs.iter().find(|p| p.pid == pid).map(|p| p.ppid);
+    }
+    Ok(found)
+}
+
 /// Identifies process `pid` among all that ever have this pid: when it started, as the system
 /// reports it, which doesn't change with the clock. On Linux it begins with [`place`]. `None` if
 /// there is no such process, or it can't be read.
