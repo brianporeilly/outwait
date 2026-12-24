@@ -1695,6 +1695,8 @@ fn suggest_as_a_hook() {
         // The suggested wait may end earlier.
         r#"{"tool_name":"Bash","tool_input":{"command":"until ! pgrep x; do sleep 5; done"}}"#,
         r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+        // The agent goes on meanwhile.
+        r#"{"tool_name":"Bash","tool_input":{"command":"until test -s x; do sleep 1; done","run_in_background":true}}"#,
         r#"{"tool_name":"Read","tool_input":{"file_path":"x"}}"#,
     ] {
         let output = hook(fine);

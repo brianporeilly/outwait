@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
   pre-tool-use hook and refuses the lines that have a replacement. For a loop that waits for a line in a file
   or for a process, that is the `ow wait` that does the same.
   `--json` has the whole line with these replacements, for a harness to run (`line`).
+  `--background` is for a line that the agent doesn't wait for.
 - `ow run --quiet` leaves out the hint on stderr.
 - `ow mcp --wait-timeout DURATION` sets how long a wait lasts when the call doesn't say.
 - `ow wait --pid PID...` and `ow wait --file FILE` wait for something that `ow` didn't start: for processes to

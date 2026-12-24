@@ -11,7 +11,8 @@ use crate::shell::{Command, Item, Loop, Word};
 /// A wait that takes the place of a loop.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Wait {
-    pub(super) command: String,
+    /// The options of `ow wait`, without `--timeout`.
+    pub(super) options: String,
     /// It ends when the loop would. Otherwise it may end earlier or later, so that a hook shouldn't
     /// insist on it.
     pub(super) exact: bool,
@@ -84,8 +85,7 @@ fn combine(ends: Vec<End>) -> Option<Wait> {
         _ => return None,
     };
     Some(Wait {
-        // Before `--pid`, which takes any number of values.
-        command: format!("ow wait --timeout 100s {options}"),
+        options,
         exact: all_exact,
     })
 }
@@ -529,7 +529,7 @@ mod tests {
         ] {
             let wait = wait(line);
             let expected = Wait {
-                command: format!("ow wait --timeout 100s {options}"),
+                options: options.to_owned(),
                 exact: true,
             };
             assert_eq!(wait, Some(expected), "{line}");

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Failure;
 use crate::exit;
-use crate::suggest::{Suggestion, suggest, suggest_line};
+use crate::suggest::{Mode, Suggestion, suggest, suggest_line};
 
 /// Say whether a shell line should use `ow` instead, why, and how.
 ///
@@ -28,6 +28,10 @@ pub(crate) struct SuggestArgs {
     /// if no `ow wait` is certain to do the same.
     #[arg(long, conflicts_with_all = ["line", "json"])]
     hook: bool,
+    /// The line will run in the background, and the agent is told when it ends: waiting is fine then.
+    /// With `--hook`, `tool_input.run_in_background` says so.
+    #[arg(long, conflicts_with = "hook")]
+    background: bool,
     /// Print one JSON object.
     #[arg(long)]
     pub(crate) json: bool,
@@ -51,13 +55,22 @@ struct HookInput {
 #[derive(Debug, Deserialize)]
 struct ToolInput {
     command: Option<String>,
+    run_in_background: Option<bool>,
+}
+
+fn mode(background: bool) -> Mode {
+    if background {
+        Mode::Background
+    } else {
+        Mode::Foreground
+    }
 }
 
 pub(crate) fn run(args: SuggestArgs) -> Result<u8, Failure> {
     let Some(line) = args.line else {
         return hook();
     };
-    let (suggestions, line) = suggest_line(&line);
+    let (suggestions, line) = suggest_line(&line, mode(args.background));
     let code = if suggestions.is_empty() {
         exit::SUCCESS
     } else {
@@ -91,7 +104,10 @@ fn hook() -> Result<u8, Failure> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let input: HookInput = serde_json::from_str(&input)?;
-    let mut suggestions = suggest(&input.tool_input.command.unwrap_or_default());
+    let mut suggestions = suggest(
+        &input.tool_input.command.unwrap_or_default(),
+        mode(input.tool_input.run_in_background.unwrap_or_default()),
+    );
     suggestions.retain(|suggestion| suggestion.refuse);
     if suggestions.is_empty() {
         return Ok(exit::SUCCESS);
