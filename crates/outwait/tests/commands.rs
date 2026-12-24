@@ -184,6 +184,31 @@ fn run_rejects_bad_usage_with_125() {
         .code(125);
 }
 
+/// Harnesses add their own limits to a command that may already have one.
+#[test]
+fn the_last_of_a_repeated_limit_counts() {
+    let state = State::new();
+    let run = |args: &[&str]| {
+        let output = state.ow().arg("run").args(args).output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        (output.status.code(), stdout)
+    };
+    let lines = ["--", "sh", "-c", "echo a; echo b"];
+    let limits = ["--wait", "--wait", "--json", "--json", "--timeout", "1ms"];
+    let more = ["--timeout", "60s", "--tail", "0", "--tail", "1"];
+    let (code, stdout) = run(&[&limits[..], &more, &lines].concat());
+    assert_eq!(code, Some(0), "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["timeout_s"], 60.0);
+    assert_eq!(report["tail"].as_array().unwrap().len(), 1, "{stdout}");
+
+    // A condition that is ignored would be missed, so repeating one is an error.
+    for condition in ["--until", "--fail-on"] {
+        let (code, _) = run(&[&[condition, "a", condition, "b"][..], &lines].concat());
+        assert_eq!(code, Some(125), "{condition}");
+    }
+}
+
 #[test]
 fn run_reports_a_command_that_cannot_start_with_127() {
     let state = State::new();

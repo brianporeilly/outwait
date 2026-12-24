@@ -89,5 +89,11 @@ fn usage_errors_exit_with_125() {
     // Wait options without `--wait` would be ignored, so they are refused.
     let (code, _, stderr) = run("outwait", &["run", "--timeout", "1s", "true"]);
     assert_eq!(code, 125);
-    assert!(stderr.contains("--wait"), "{stderr}");
+    assert!(
+        stderr.starts_with("outwait: `--timeout` needs `--wait`"),
+        "{stderr}"
+    );
+    let (code, stdout, stderr) = run("outwait", &["run", "--json", "--tail", "0", "true"]);
+    assert_eq!((code, stderr.as_str()), (125, ""));
+    assert!(stdout.contains(r#""code":"invalid_arguments""#), "{stdout}");
 }

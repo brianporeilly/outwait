@@ -16,12 +16,6 @@ use crate::units::{parse_duration, parse_size};
 
 /// Start a command in the background and print its job id, or wait on it.
 #[derive(Debug, Args)]
-#[command(group(
-    clap::ArgGroup::new("waiting").args(["wait", "until", "fail_on", "stall"]).multiple(true)
-))]
-#[command(group(
-    clap::ArgGroup::new("wait_options").args(["timeout", "tail", "max_bytes"]).multiple(true).requires("waiting")
-))]
 pub(crate) struct RunArgs {
     /// Name the job; its id becomes NAME-1, NAME-2, ...
     #[arg(long)]
@@ -183,6 +177,12 @@ pub(crate) fn start(mut spec: JobSpec, waits: bool) -> Result<(JobDir, Option<Re
 }
 
 pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
+    let waits = args.wait || args.wait_options.has_condition();
+    if !waits && let Some(option) = args.wait_options.only_for_waits() {
+        return Err(Failure::invalid_arguments(format!(
+            "`{option}` needs `--wait`: without it, `ow run` returns as soon as the command has started. Nothing was started"
+        )));
+    }
     let cwd = match args.cwd {
         Some(cwd) => cwd,
         None => std::env::current_dir()?,
@@ -200,7 +200,6 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
             max_log,
         };
     }
-    let waits = args.wait || args.wait_options.has_condition();
     let (dir, reply) = start(spec, waits)?;
     let reply = match reply {
         Some(reply) if !waits => reply,
