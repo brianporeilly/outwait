@@ -19,15 +19,13 @@ use serde_json::{Map, Value, json};
 use crate::Failure;
 use crate::cmd::ls::{Filter, StateArg};
 use crate::cmd::read::{GrepReply, StreamArg};
-use crate::cmd::wait::{DEFAULT_MAX_BYTES, wait_report};
+use crate::cmd::wait::{DEFAULT_MAX_BYTES, DEFAULT_TAIL, wait_report};
 use crate::cmd::{find, kill, ls, read, run};
 use crate::display::Render;
 use crate::report::{Report, TailLimit, now_unix_ms};
 
 /// Longest duration accepted; far longer ones overflow the clock.
 pub(super) const MAX_DURATION: Duration = Duration::from_hours(365 * 24);
-/// Lines of output in a wait's report by default.
-const DEFAULT_TAIL: usize = 10;
 /// Jobs `list` returns by default.
 const DEFAULT_LIMIT: usize = 20;
 /// How long `kill` waits before `SIGKILL` by default.

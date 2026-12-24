@@ -38,6 +38,9 @@ fn parse_timeout(text: &str) -> Result<Timeout, String> {
 /// model's context.
 pub(crate) const DEFAULT_MAX_BYTES: usize = 16 << 10;
 
+/// How many lines a wait's report ends with by default.
+pub(crate) const DEFAULT_TAIL: usize = 10;
+
 fn parse_tail(text: &str) -> Result<usize, String> {
     if text == "all" {
         Ok(usize::MAX)
@@ -68,18 +71,30 @@ pub(crate) struct WaitOptions {
     /// leaves the job running.
     #[arg(long, value_name = "DURATION|none", value_parser = parse_timeout)]
     timeout: Option<Timeout>,
-    /// How many of the last lines of output to include, or `all`.
-    #[arg(long, value_name = "N|all", default_value = "10", value_parser = parse_tail)]
-    tail: usize,
-    /// Include at most about this much output, leaving out the oldest lines; 0 for no limit.
-    #[arg(long, value_name = "SIZE", default_value = "16K", value_parser = parse_max_bytes)]
-    max_bytes: usize,
+    /// How many of the last lines of output to include, or `all` [default: 10].
+    #[arg(long, value_name = "N|all", value_parser = parse_tail)]
+    tail: Option<usize>,
+    /// Include at most about this much output, leaving out the oldest lines; 0 for no limit
+    /// [default: 16K].
+    #[arg(long, value_name = "SIZE", value_parser = parse_max_bytes)]
+    max_bytes: Option<usize>,
 }
 
 impl WaitOptions {
     /// Whether a condition other than the exit was given, which makes `run` wait.
     pub(crate) fn has_condition(&self) -> bool {
         self.until.is_some() || self.fail_on.is_some() || self.stall.is_some()
+    }
+
+    /// The first option given that has no effect unless `run` waits.
+    pub(crate) fn only_for_waits(&self) -> Option<&'static str> {
+        [
+            (self.timeout.is_some(), "--timeout"),
+            (self.tail.is_some(), "--tail"),
+            (self.max_bytes.is_some(), "--max-bytes"),
+        ]
+        .into_iter()
+        .find_map(|(given, option)| given.then_some(option))
     }
 
     fn conditions(&self, since: u64) -> Conditions {
@@ -144,8 +159,8 @@ pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
         ));
     }
     let tail = Tail {
-        lines: options.tail,
-        bytes: options.max_bytes,
+        lines: options.tail.unwrap_or(DEFAULT_TAIL),
+        bytes: options.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
     };
     super::wait_outside::wait(
         args.pid.clone(),
@@ -180,8 +195,8 @@ pub(crate) fn wait_and_report(
         dir,
         &conditions,
         TailLimit {
-            lines: options.tail,
-            max_bytes: options.max_bytes,
+            lines: options.tail.unwrap_or(DEFAULT_TAIL),
+            max_bytes: options.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
             json,
         },
     )?;

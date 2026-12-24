@@ -44,7 +44,10 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
 - **Errors** print `outwait: MESSAGE` on stderr, or with `--json` an object on stdout:
   `{"v":1,"id":"…","error":{"code":"…","message":"…"}}` (`id` only when the job is known).
   Codes are stable, for example `job_not_found`, `invalid_name`, `invalid_tag`, `spawn_failed`,
-  `process_list_failed`, `io`, and `invalid_arguments` from the [MCP tools](mcp.md).
+  `process_list_failed`, `io`, and `invalid_arguments`.
+- **Repeated options:** of `--timeout`, `--stall`, `--head`, `--tail` and `--max-bytes` the last one counts, and
+  `--json`, `--wait` and `--quiet` may be repeated. Other options that take one value, such as `--until`, are
+  an error when repeated.
 - **Warnings** (human mode) go to stderr as `warning: …`; with `--json` they are in `"warnings"` where the reply
   has that field.
 
@@ -95,7 +98,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--max-log SIZE` | Cap the output log. The start and the newest output are kept; the middle is dropped and counted in `omitted_bytes`. |
 | `--wait` | Wait for the command to exit and report as `ow wait` does, with the same exit code. |
 | `--until`, `--fail-on`, `--stall` | As for `ow wait`; each makes `run` wait. |
-| `--timeout`, `--tail`, `--max-bytes` | As for `ow wait`; refused unless `run` waits. |
+| `--timeout`, `--tail`, `--max-bytes` | As for `ow wait`; refused unless `run` waits: add `--wait`. |
 
 Human output: the job id on stdout, and a hint on stderr, which `--quiet` leaves out. JSON:
 

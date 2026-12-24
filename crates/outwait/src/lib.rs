@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use outwait_core::job::JobError;
 use outwait_core::log::LogError;
 use outwait_core::supervisor;
@@ -214,9 +214,40 @@ impl Failure {
     }
 }
 
+/// Options that may be given twice; the last one counts, so that a caller can add its own to a
+/// command. Repeating any other single option, such as `--until`, stays an error: ignoring the first
+/// one would lose what the caller asked for.
+const LAST_COUNTS: [&str; 8] = [
+    "timeout",
+    "stall",
+    "head",
+    "tail",
+    "max_bytes",
+    "wait",
+    "quiet",
+    "json",
+];
+
+/// The command line, with [`LAST_COUNTS`] applied to every command.
+fn command() -> clap::Command {
+    Cli::command().mut_subcommands(|command| {
+        command.mut_args(|arg| {
+            let id = arg.get_id().clone();
+            if LAST_COUNTS.contains(&id.as_str()) {
+                arg.overrides_with(id)
+            } else {
+                arg
+            }
+        })
+    })
+}
+
 /// Entry point for both binaries.
 pub fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let parsed = command()
+        .try_get_matches()
+        .and_then(|matches: ArgMatches| Cli::from_arg_matches(&matches));
+    let cli = match parsed {
         Ok(cli) => cli,
         Err(error) => {
             let _ = error.print();
@@ -291,13 +322,11 @@ fn init_logging() {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
-    use super::Cli;
+    use super::command;
 
     #[test]
     fn cli_definition_is_valid() {
-        Cli::command().debug_assert();
+        command().debug_assert();
     }
 
     #[test]

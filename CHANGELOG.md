@@ -21,6 +21,13 @@ All notable changes to this project are documented here. The format follows
 - `usage` in job reports: the peak memory of all the job's processes together, and the CPU time. `exit.json`
   and the `exited` event have it too.
 
+### Changed
+
+- `--timeout`, `--stall`, `--head`, `--tail`, `--max-bytes`, `--json`, `--wait` and `--quiet` may be given twice,
+  and the last one counts.
+- `ow run` with `--timeout`, `--tail` or `--max-bytes` but no wait says to add `--wait`, with `--json` as a JSON
+  error.
+
 ### Fixed
 
 - `ow read` no longer reports a broken pipe when its reader stops early, as in `ow read build | head`.
