@@ -36,7 +36,7 @@ gh attestation verify "outwait-$target.tar.gz" --repo brianporeilly/outwait
 With [Rust](https://rustup.rs/) 1.98 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/brianporeilly/outwait --tag v0.2.0 outwait
+cargo install --locked --git https://github.com/brianporeilly/outwait --tag v0.3.0 outwait
 ```
 
 This installs into `~/.cargo/bin`. Leave out `--tag` for the latest changes on `main`.

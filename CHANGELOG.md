@@ -6,27 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+Helps agents keep a build's exit code and wait without loops, also for things that `ow` didn't start.
+
 ### Added
 
-- `ow suggest LINE` says whether a shell line should use `ow` instead, why and how: for wait loops, sleeping
-  before a look, and builds, tests or `ow wait` piped into a filter. With `--hook` it acts as an agent's
-  pre-tool-use hook and refuses the lines that have a replacement. For a loop that waits for a line in a file
-  or for a process, that is the `ow wait` that does the same.
-  `--json` has the whole line with these replacements, for a harness to run (`line`).
-  `--background` is for a line that the agent doesn't wait for.
-- `ow run --quiet` leaves out the hint on stderr.
+- **`ow suggest`** says whether a shell line should use `ow` instead, why and how. It finds loops that wait,
+  a `sleep` before a check, and builds, tests or waits piped into a filter such as `tail`, which hides their exit
+  code.
+  - With `--hook` it is an agent's pre-tool-use hook, and refuses the lines that have a replacement. The hook
+    is optional.
+  - With `--json` it also gives the whole line to run instead (`line`), for harnesses.
+  - `--background` is for a line that the agent doesn't wait for. The hook notices that by itself if the harness
+    says so.
+- **Waiting for what `ow` didn't start.** `ow wait --pid PID` waits for processes to end, and
+  `ow wait --file FILE` for a line in a file (`--until`, `--fail-on`), or for the file to have content.
+- **Memory and CPU time.** Job reports have a new `usage` field with the peak memory of all the job's processes
+  together, and the CPU time. `exit.json` and the `exited` event have it too.
 - `ow mcp --wait-timeout DURATION` sets how long a wait lasts when the call doesn't say.
-- `ow wait --pid PID...` and `ow wait --file FILE` wait for something that `ow` didn't start: for processes to
-  end, for a line in a file (`--until`, `--fail-on`), or for a file to have content.
-- `usage` in job reports: the peak memory of all the job's processes together, and the CPU time. `exit.json`
-  and the `exited` event have it too.
+- `ow run --quiet` leaves out the hint on stderr.
 
 ### Changed
 
-- `--timeout`, `--stall`, `--head`, `--tail`, `--max-bytes`, `--json`, `--wait` and `--quiet` may be given twice,
-  and the last one counts.
-- `ow run` with `--timeout`, `--tail` or `--max-bytes` but no wait says to add `--wait`, with `--json` as a JSON
-  error.
+- **Repeated limits:** `--timeout`, `--stall`, `--head`, `--tail` and `--max-bytes` may be given twice, and the
+  last one counts. `--json`, `--wait` and `--quiet` may be repeated too.
+- `ow run` with `--timeout`, `--tail` or `--max-bytes`, but without waiting, now says to add `--wait`. With
+  `--json` it says so as a JSON error.
 
 ### Fixed
 
