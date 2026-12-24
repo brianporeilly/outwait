@@ -93,7 +93,7 @@ depend on nightly.
   (`outwait __supervise <job-dir>`) with `std::process::Command`; `pre_exec` hooks may only call
   async-signal-safe functions (`setsid`, `prctl`, `dup2`).
 - Platform code is behind `#[cfg(target_os = ...)]` inside `sys` modules. Linux and macOS must both
-  compile; CI tests both.
+  compile; CI tests both, macOS [only after the merge](ci.md#tests-on-macos).
 
 ## Public contracts
 
