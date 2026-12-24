@@ -18,7 +18,7 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 | `meta` | `typos`, `markdownlint-cli2`, `lychee --offline`, docs index, agent-file symlinks, `actionlint`, `zizmor`, Renovate config | `just meta` |
 | `fmt` | `cargo fmt --all --check` | `just fmt-check` |
 | `clippy` | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` | `just lint` |
-| `test` (Linux, macOS) | `cargo nextest run --profile ci` and doctests | `just test` |
+| `test` (Linux; macOS [after the merge](#tests-on-macos)) | `cargo nextest run --profile ci` and doctests | `just test` |
 | `msrv` | `cargo check` with the MSRV toolchain | `just msrv` |
 | `docs` | `cargo doc` with `RUSTDOCFLAGS=-D warnings` | `just doc` |
 | `deny` | `cargo deny check` (advisories, licenses, bans, sources) | `just deny` |
@@ -27,6 +27,16 @@ In-progress runs for the same pull request are cancelled when a new commit is pu
 `meta` also runs the tests for the commit title checker (`just commit-title-tests`) and for the
 release scripts (`just release-script-tests`). The PR title
 itself is checked by a separate workflow, `.github/workflows/pr-title.yml` (`just commit-title`).
+
+### Tests on macOS
+
+They run on pushes to `main` and in manual runs, not on pull requests: GitHub's macOS runners can be
+unavailable for hours, which blocked merges.
+
+- **To test a branch on macOS before merging**, choose **Run workflow** on it in **Actions → CI**. Do this for changes
+  to platform code.
+- **If they fail on `main`**, fix that first. If the job got no runner, re-run it.
+- A release can't skip them: the `Release` workflow runs them too, before it creates the draft.
 
 ## Workflow: `.github/workflows/release.yml`
 
