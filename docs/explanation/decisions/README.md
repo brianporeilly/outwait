@@ -29,3 +29,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0021](0021-refuse-loops-that-ow-wait-replaces.md) | The hook refuses loops that `ow wait` replaces | Accepted |
 | [0022](0022-suggest-writes-the-line-to-run.md) | `ow suggest` writes the line to run instead | Accepted |
 | [0023](0023-waiting-in-the-background-is-fine.md) | Waiting in the background is fine | Accepted |
+| [0024](0024-refuse-loops-that-never-end.md) | The hook refuses loops that never end | Accepted |

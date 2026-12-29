@@ -638,7 +638,16 @@ impl LoopFacts {
         if stopped && check.is_process() {
             return None;
         }
+        let wait = waits::translate(items);
+        let endless = match wait {
+            None => waits::endless(items),
+            Some(_) => None,
+        };
         let why = match check {
+            _ if endless.is_some() => {
+                "This loop never ends if the shell got it as an argument, as from most agents: it goes \
+                 on while `pgrep -f` finds a process, and that finds this shell too."
+            }
             Check::CommandLine => {
                 "This loop waits for a process with `pgrep -f`, which also matches the shell running \
                  the loop, so it may never end. It also can't tell you the exit code."
@@ -653,7 +662,6 @@ impl LoopFacts {
             }
             Check::Job => "This loop polls a job that `ow wait` can wait for.",
         };
-        let wait = waits::translate(items);
         let instead = if check == Check::Job {
             format!(
                 "`ow wait ID --timeout {}` returns when the job ends; add `--until REGEX` for a line of \
@@ -673,6 +681,13 @@ impl LoopFacts {
                 },
                 next_time(waited_command(items).as_ref())
             )
+        } else if let Some(pids) = &endless {
+            format!(
+                "run `ow wait --timeout {} {pids}`, which leaves out that shell, and then check once \
+                 what else the loop looks at. {}",
+                mode.limit(),
+                next_time(waited_command(items).as_ref())
+            )
         } else {
             wait_for_job(waited_command(items).as_ref(), mode)
         };
@@ -681,8 +696,9 @@ impl LoopFacts {
             why: why.to_owned(),
             instead,
             // In the background a loop costs no time, unless it never ends.
-            refuse: (check == Check::Job || wait.as_ref().is_some_and(|wait| wait.exact))
-                && (mode.is_foreground() || check == Check::CommandLine),
+            refuse: endless.is_some()
+                || (check == Check::Job || wait.as_ref().is_some_and(|wait| wait.exact))
+                    && (mode.is_foreground() || check == Check::CommandLine),
         };
         let edit = wait
             .filter(|_| check != Check::Job)
@@ -1663,6 +1679,23 @@ mod tests {
                 assert!(text.contains(&format!("--timeout {wait}")), "{text}");
                 assert!(!text.contains("100s"), "{text}");
             }
+        }
+    }
+
+    /// Nothing does the same as such a loop, but it is of no use either.
+    #[test]
+    fn refuses_loops_that_never_end() {
+        let line = "while pgrep -f 'cargo build' || ! ls a/*.wasm; do sleep 9; done";
+        for (mode, limit) in [(FOREGROUND, "100s"), (Mode::Background, "none")] {
+            let (suggestions, instead) = suggest_line(line, mode);
+            let [suggestion] = suggestions.as_slice() else {
+                panic!("{suggestions:?}");
+            };
+            assert!(suggestion.refuse, "{suggestion:?}");
+            assert!(suggestion.why.contains("never ends"), "{suggestion:?}");
+            let wait = format!("`ow wait --timeout {limit} --pid $(pgrep -f 'cargo build')`");
+            assert!(suggestion.instead.contains(&wait), "{suggestion:?}");
+            assert_eq!(instead, None);
         }
     }
 
