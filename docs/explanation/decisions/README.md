@@ -32,3 +32,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0024](0024-refuse-loops-that-never-end.md) | The hook refuses loops that never end | Accepted |
 | [0025](0025-show-likely-errors-first.md) | A failed wait shows likely errors first | Accepted |
 | [0026](0026-waits-follow-the-shell-limit.md) | Waits follow the shell's time limit | Accepted |
+| [0027](0027-jobs-are-named-after-their-command.md) | Jobs are named after their command | Proposed |
