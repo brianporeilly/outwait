@@ -1565,7 +1565,7 @@ fn suggested_names_are_those_of_the_jobs() {
     let state = State::new();
     let bin = tempfile::tempdir().unwrap();
     for program in ["cargo", "make", "npm", "pytest", "python3"] {
-        std::os::unix::fs::symlink("/bin/true", bin.path().join(program)).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/true", bin.path().join(program)).unwrap();
     }
     let path = format!("{}:/usr/bin:/bin", bin.path().display());
     for line in [
