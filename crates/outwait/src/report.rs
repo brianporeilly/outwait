@@ -448,9 +448,20 @@ impl Report {
         ))
     }
 
+    /// The wait ended before the job did.
+    fn goes_on(&self) -> bool {
+        matches!(self.fired, Some(Fired::Timeout | Fired::Stall)) && self.state == "running"
+    }
+
     /// Names the tools of `ow mcp` in the hint, not commands.
     pub(crate) fn hint_for_tools(&mut self) {
-        if self.hint.is_some() {
+        if self.goes_on() {
+            self.hint = Some(format!(
+                "{} is still running: call `wait` to wait again, `read` with `tail` or `grep` for \
+                 its output so far, or `kill` to stop it",
+                self.id
+            ));
+        } else if self.hint.is_some() {
             self.hint = Some(format!(
                 "{}: call `read` with `grep` and `context` to search it, or with `stream` and `tail`",
                 self.kept()
@@ -530,6 +541,13 @@ impl Report {
         });
         if outcome.fired == Fired::Stall {
             self.likely_prompt = Some(outcome.likely_prompt);
+        }
+        if self.goes_on() {
+            let id = &self.id;
+            self.hint = Some(format!(
+                "{id} is still running; `ow wait {id}` waits again, `ow read {id} --tail 50` shows \
+                 more of its output so far, `ow kill {id}` stops it"
+            ));
         }
     }
 

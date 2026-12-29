@@ -259,6 +259,10 @@ struct Spawned {
     io: IoMode,
 }
 
+/// How long the agent harness lets a shell line run, for waits. Nothing limits a job, so the command
+/// doesn't inherit it.
+const SHELL_TIMEOUT_ENV: &str = "OUTWAIT_SHELL_TIMEOUT";
+
 /// Starts the job's command; the error is a message for the user.
 fn spawn(meta: &Meta) -> Result<Spawned, String> {
     let (program, args) = meta.argv.split_first().ok_or("no command to run")?;
@@ -285,6 +289,7 @@ fn spawn(meta: &Meta) -> Result<Spawned, String> {
         command.env_remove(name);
     }
     command.envs(set.iter().copied());
+    command.env_remove(SHELL_TIMEOUT_ENV);
     command.envs(&meta.env).stdout(slave()?);
     // Either way it leads its own process group, so the whole tree can be signalled at once.
     if io == IoMode::Pty {

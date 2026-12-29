@@ -16,7 +16,9 @@ use regex::Regex;
 use serde::Serialize;
 
 use self::rewrite::Edit;
+use crate::cmd::wait::Timeout;
 use crate::shell::{self, Command, Item, Word};
+use crate::shell_timeout::longest_wait;
 
 /// What to do differently, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,13 +81,9 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    /// A line that the agent waits for, in a shell that the harness stops after `shell_timeout`
-    /// (`None`: never). The wait ends 20 seconds earlier, or a sixth of the time if that is less.
-    pub(crate) fn within(shell_timeout: Option<Duration>) -> Self {
-        Self::Foreground(shell_timeout.map(|limit| {
-            let wait = limit.saturating_sub((limit / 6).min(Duration::from_secs(20)));
-            Duration::from_secs(wait.as_secs().max(1))
-        }))
+    /// A line that the agent waits for, in a shell that the harness stops after `shell_timeout`.
+    pub(crate) fn within(shell_timeout: Timeout) -> Self {
+        Self::Foreground(longest_wait(shell_timeout))
     }
 
     /// For the `--timeout` of a suggested wait. In the background, one that ends early would look like
@@ -1662,7 +1660,7 @@ mod tests {
     #[test]
     fn suggests_waits_within_the_shell_timeout() {
         for (shell, wait) in [(1, 1), (30, 25), (120, 100), (600, 580), (1800, 1780)] {
-            let mode = Mode::within(Some(Duration::from_secs(shell)));
+            let mode = Mode::within(Timeout::After(Duration::from_secs(shell)));
             assert_eq!(mode.limit(), format!("{wait}s"));
         }
         for line in [
@@ -1673,7 +1671,10 @@ mod tests {
             "until grep -q ok x.log; do sleep 5; done",
             "while pgrep rustc; do sleep 5; done",
         ] {
-            for (shell, wait) in [(Some(Duration::from_mins(30)), "1780s"), (None, "none")] {
+            for (shell, wait) in [
+                (Timeout::After(Duration::from_mins(30)), "1780s"),
+                (Timeout::Never, "none"),
+            ] {
                 let (suggestions, line) = suggest_line(line, Mode::within(shell));
                 let text = format!("{} {}", suggestions[0].instead, line.unwrap_or_default());
                 assert!(text.contains(&format!("--timeout {wait}")), "{text}");

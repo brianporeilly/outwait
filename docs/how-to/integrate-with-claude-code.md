@@ -17,9 +17,10 @@ the project (for one repository) or in `~/.claude/CLAUDE.md` (for all of them).
 Claude Code's Bash tool stops a command after 2 minutes unless the call asks for more (up to 10
 minutes). Either:
 
-- keep the instruction's `--timeout 9m` and add: "When running `ow wait`, set the Bash tool's
+- keep the default wait of 9 minutes and add: "When running `ow wait` or `ow run --wait`, set the Bash tool's
   timeout to 10 minutes", or
-- change step 3 to `--timeout 110s`, which fits the default, and let Claude call `ow wait` again.
+- set `OUTWAIT_SHELL_TIMEOUT` to `2m` under `env` in `.claude/settings.json`. Waits then end after 100 seconds, and Claude
+  calls `ow wait` again.
 
 ## 3. Wait in the background (optional)
 
@@ -81,7 +82,7 @@ Instructions get forgotten in a long session. A hook can refuse builds or tests 
 ```
 
 The waits it suggests end before Claude Code's default limit of 2 minutes for a command. If you raised that
-limit, for example to 30 minutes with `BASH_DEFAULT_TIMEOUT_MS`, use `ow suggest --hook --shell-timeout 30m`, so that
+limit, for example to 30 minutes with `BASH_DEFAULT_TIMEOUT_MS`, set `OUTWAIT_SHELL_TIMEOUT` to `30m`, so that
 a long build takes one call instead of many.
 
 [`ow suggest`](../reference/cli.md#ow-suggest) lists what it refuses. Try it on a command first:

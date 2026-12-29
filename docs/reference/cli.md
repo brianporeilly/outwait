@@ -57,7 +57,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
 | --- | --- |
 | `OUTWAIT_DIR` | The state directory, where jobs live ([job directory](job-directory.md#location)). |
 | `OUTWAIT_TAGS` | Tags for every job started with it, separated by commas, on top of `run --tag`. Commands started by a job inherit it. |
-| `OUTWAIT_SHELL_TIMEOUT` | How long the agent harness lets a shell line run, for the waits that [`ow suggest`](#ow-suggest) suggests: a duration or `none`. |
+| `OUTWAIT_SHELL_TIMEOUT` | How long the agent harness lets a shell line run: a duration or `none`. [Waits](#timeout) end before that, and so do those that [`ow suggest`](#ow-suggest) suggests. The command of a job doesn't inherit it. |
 | `OUTWAIT_POLL` | `1`: notice new output by polling instead of inotify (Linux) or kqueue (macOS). For network file systems, where file events may not arrive. |
 | `OUTWAIT_LOG` | Diagnostic logging on stderr, in `RUST_LOG` syntax (for example `debug`). |
 | `NO_COLOR`, `CLICOLOR_FORCE` | Turn colors off or on for `--color auto`. |
@@ -198,7 +198,9 @@ is waiting for input".
 
 ### Timeout
 
-**`wait` gives up after 9 minutes by default.** It then exits with 124, reports
+**`wait` gives up after 9 minutes by default**, or shortly before the limit in `OUTWAIT_SHELL_TIMEOUT`
+([ADR 0026](../explanation/decisions/0026-waits-follow-the-shell-limit.md)): after 100 seconds for `2m`, after 580
+for `10m` ([the rule](#how-long-suggested-waits-last)), and never for `none`. It then exits with 124, reports
 `fired: "timeout"`, and the job keeps running. Call `wait` again to keep waiting.
 
 - `--timeout DURATION` sets another limit, for example `--timeout 30s` or `--timeout 2h`.
@@ -212,11 +214,18 @@ decide whether to wait again. A person or a harness that runs `wait` as a backgr
 nothing cuts it off, can pass `--timeout none`.
 
 The JSON report has `timeout_s`: the limit used, in seconds, or `null` with `--timeout none`. In
-human mode a timeout prints the outcome line on stdout and a note on stderr:
+human mode a timeout prints the outcome line on stdout and a hint on stderr, which is `hint` in JSON. A stall has it too:
 
 ```text
 timed out waiting after 9m00s: build-1 is running after 14m12s
-note: build-1 is still running; `ow wait build-1` waits again (the default; `--timeout none` waits until it exits)
+note: build-1 is still running; `ow wait build-1` waits again, `ow read build-1 --tail 50` shows more of its output so far, `ow kill build-1` stops it
+```
+
+If `ow run` waits for more than 10 seconds (or half of a shorter `--timeout`), it first says which job it waits on, on
+stderr. If the harness kills `ow` anyway, the agent can then still find the job. `--json` and `--quiet` leave that out:
+
+```text
+note: running as build-1; if this call is cut off, `ow wait build-1` waits for it
 ```
 
 ### Output in the report
@@ -726,5 +735,5 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `errors_truncated` | `wait` only: more lines look like errors. |
 | `tail` | `wait` only: the last lines, normalized without color, as in `read --json` ([output in the report](#output-in-the-report)). |
 | `tail_truncated` | `wait` only: `--max-bytes` left out lines that `--tail` asked for. |
-| `hint` | `wait` only, if the command failed and `tail` leaves out lines: how much output there is and how to read it, for people and models. The text may change. |
+| `hint` | `wait` only, for people and models; the text may change. If the command failed and `tail` leaves out lines: how much output there is and how to read it. After a timeout or stall: how to wait again, read more output or stop the job. |
 | `warnings` | Human-readable warnings, also printed on stderr in human mode. |
