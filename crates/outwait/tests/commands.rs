@@ -26,7 +26,9 @@ impl State {
         command.env("OUTWAIT_DIR", self.path());
         // Color depends on these; tests set them where they need them.
         command.env_remove("NO_COLOR").env_remove("CLICOLOR_FORCE");
-        command.env_remove("OUTWAIT_TAGS");
+        command
+            .env_remove("OUTWAIT_TAGS")
+            .env_remove("OUTWAIT_SHELL_TIMEOUT");
         command
     }
 
@@ -375,7 +377,72 @@ fn wait_timeout_notes_how_to_continue() {
         err.contains(&format!("`ow wait {id}` waits again")),
         "{err}"
     );
+    assert!(err.contains(&format!("`ow read {id} --tail 50`")), "{err}");
     assert!(!err.contains("the default"), "{err}");
+    let (report, _) = state.json(&["wait", &id, "--stall", "10ms"]);
+    let hint = report["hint"].as_str().unwrap();
+    assert!(hint.contains(&format!("`ow wait {id}`")), "{hint}");
+}
+
+/// A wait ends before the harness stops the shell, but only the harness's own limit counts.
+#[test]
+fn waits_know_the_shell_timeout() {
+    let state = State::new();
+    let ow = |env: &str, args: &[&str]| {
+        let mut ow = state.ow();
+        ow.env("OUTWAIT_SHELL_TIMEOUT", env).args(args);
+        ow.output().unwrap()
+    };
+    let run = ["run", "--name", "a", "--wait", "--json"];
+    for (env, option, timeout) in [
+        ("2m", &[][..], serde_json::json!(100.0)),
+        ("10m", &[], serde_json::json!(580.0)),
+        ("none", &[], Value::Null),
+        ("", &[], serde_json::json!(540.0)),
+        ("2m", &["--timeout", "5m"], serde_json::json!(300.0)),
+    ] {
+        // Nothing limits what the job itself runs.
+        let args = [
+            &run[..],
+            option,
+            &["--", "sh", "-c", "echo [$OUTWAIT_SHELL_TIMEOUT]"],
+        ];
+        let output = ow(env, &args.concat());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["timeout_s"], timeout, "{env} {option:?}");
+        assert_eq!(report["tail"][0]["text"], "[]");
+        let output = ow(env, &[&["wait", "a", "--json"], option].concat());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["timeout_s"], timeout, "{env} {option:?}");
+    }
+    let output = ow("soon", &["run", "--name", "b", "--wait", "--", "true"]);
+    assert_eq!(output.status.code(), Some(125));
+    assert!(stderr(&output).contains("OUTWAIT_SHELL_TIMEOUT: invalid duration `soon`"));
+    state.ow().args(["status", "b"]).assert().code(125);
+}
+
+/// Killing `ow` leaves the agent with what it printed so far.
+#[test]
+fn a_long_run_says_which_job_it_waits_on() {
+    let state = State::new();
+    let program = outwait_testbin::path();
+    let run = |options: &[&str], step: &str| {
+        let mut ow = state.ow();
+        ow.args(["run", "--name", "a", "--wait"])
+            .args(options)
+            .arg("--")
+            .arg(&program)
+            .arg(step);
+        stderr(&ow.output().unwrap())
+    };
+    let running = "note: running as a-1; if this call is cut off, `ow wait a-1` waits for it\n";
+    let err = run(&["--timeout", "400ms"], "sleep:60000");
+    assert!(err.starts_with(running), "{err}");
+    let quiet = run(&["--timeout", "400ms", "--quiet"], "sleep:60000");
+    assert!(!quiet.contains("running as"), "{quiet}");
+    let json = run(&["--timeout", "400ms", "--json"], "sleep:60000");
+    assert_eq!(json, "");
+    assert_eq!(run(&[], "exit:0"), "");
 }
 
 // ---- wait conditions ----

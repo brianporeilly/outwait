@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Waits end before the shell does:** without `--timeout`, `ow wait` and `ow run` now stop waiting shortly before the
+  limit in `OUTWAIT_SHELL_TIMEOUT`, if it is set. The command of a job no longer inherits that variable.
+- After a timeout or stall, a hint says how to wait again, read more output or stop the job: on stderr, or as `hint` in
+  JSON and `ow mcp`.
+- An `ow run` that waits for more than 10 seconds says on stderr which job it waits on, so that an agent can find it if
+  the call is cut off. `--quiet` and `--json` leave that out.
+
 ## [0.4.0] - 2026-12-29
 
 Shows why a command failed right away, and how to find the rest of its output.

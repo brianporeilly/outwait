@@ -220,6 +220,8 @@ fn run_waits_when_asked() {
         &json!({ "id": ready["id"], "since": ready["match"]["cursor"], "timeout_s": 0.1 }),
     );
     assert_eq!(quiet["fired"], "timeout");
+    let hint = quiet["hint"].as_str().unwrap();
+    assert!(hint.contains("call `wait` to wait again"), "{hint}");
     let stopped = client.ok("kill", &json!({ "id": ready["id"], "signal": "KILL" }));
     assert_eq!(stopped["signal"], "KILL");
     assert_eq!(stopped["remaining"], json!([]));

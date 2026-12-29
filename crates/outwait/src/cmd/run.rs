@@ -57,7 +57,8 @@ pub(crate) struct RunArgs {
     wait: bool,
     #[command(flatten)]
     wait_options: WaitOptions,
-    /// Leave out the hint on stderr, so that only the job id is printed.
+    /// Leave out the hint on stderr, so that only the job id is printed. With `--wait`, don't say
+    /// which job runs while waiting.
     #[arg(long)]
     quiet: bool,
     /// Print one JSON object.
@@ -200,10 +201,16 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
             max_log,
         };
     }
-    let (dir, reply) = start(spec, waits)?;
-    let reply = match reply {
-        Some(reply) if !waits => reply,
-        _ => return wait_and_report(&dir, &args.wait_options, 0, args.json),
+    if waits {
+        // Before the job starts, so a mistake in them doesn't leave one running.
+        let conditions = args.wait_options.conditions(0)?;
+        let (dir, _) = start(spec, waits)?;
+        // JSON may be read together with stderr.
+        let announce = !args.json && !args.quiet;
+        return wait_and_report(&dir, &args.wait_options, &conditions, args.json, announce);
+    }
+    let (_, Some(reply)) = start(spec, waits)? else {
+        return Err(std::io::Error::other("the job has no id").into());
     };
     let mut out = std::io::stdout().lock();
     if args.json {

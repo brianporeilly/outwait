@@ -4,7 +4,7 @@ expression: stdout
 ---
 Wait until a job's command exits, or a condition holds, then report.
 
-Ends at the first of: a line matching `--fail-on`, a line matching `--until`, the command's exit, `--stall` without output, and `--timeout` (9 minutes unless set; `none`: no limit). Lines are matched as `read` shows them, without color, from `--since` on. Exits with the command's exit code (128+N if signal N ended it, 127 if it couldn't start), 0 for `--until`, 1 for `--fail-on`, 124 for a stall or timeout and 125 if outwait failed.
+Ends at the first of: a line matching `--fail-on`, a line matching `--until`, the command's exit, `--stall` without output, and `--timeout` (`none`: no limit). Without `--timeout`, waits until shortly before the limit in `OUTWAIT_SHELL_TIMEOUT`, or 9 minutes. Lines are matched as `read` shows them, without color, from `--since` on. Exits with the command's exit code (128+N if signal N ended it, 127 if it couldn't start), 0 for `--until`, 1 for `--fail-on`, 124 for a stall or timeout and 125 if outwait failed.
 
 `--pid` and `--file` wait for something that `ow run` didn't start: for processes to end, or for a line in a file. The exit code of such a process can't be known; prefer `ow run`.
 
@@ -31,7 +31,7 @@ Options:
           Stop waiting when the job has written nothing for this long (exits with 124)
 
       --timeout <DURATION|none>
-          Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
+          Stop waiting after this long, or `none` for no limit [default: shortly before `OUTWAIT_SHELL_TIMEOUT`, or 9m]. Exits with 124 and leaves the job running
 
       --tail <N|all>
           How many of the last lines of output to include, or `all` [default: 10]
