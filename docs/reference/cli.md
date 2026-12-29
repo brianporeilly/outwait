@@ -228,6 +228,18 @@ stderr. If the harness kills `ow` anyway, the agent can then still find the job.
 note: running as build-1; if this call is cut off, `ow wait build-1` waits for it
 ```
 
+### Interrupting a wait
+
+**Ctrl-C stops the wait, not the command**, which runs apart from the terminal. `ow wait` and `ow run` then say how to get
+back to it, on stderr, and end by the signal (130 in a shell). `SIGTERM` does the same; `ow run --quiet` leaves the
+note out:
+
+```text
+note: only the wait was stopped, build-1 is still running; `ow wait build-1` waits again, `ow watch build-1` follows its output, `ow kill build-1` stops it
+```
+
+So a command can be left to itself at any time, to use the shell for something else.
+
 ### Output in the report
 
 **If the command failed, the report starts with the lines that look like errors**

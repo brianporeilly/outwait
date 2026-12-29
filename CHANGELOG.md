@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   JSON and `ow mcp`.
 - An `ow run` that waits for more than 10 seconds says on stderr which job it waits on, so that an agent can find it if
   the call is cut off. `--quiet` and `--json` leave that out.
+- Ctrl-C (or `SIGTERM`) during `ow wait` or `ow run --wait` still stops only the wait, and now says so: the job goes on, and
+  a note names the commands to wait again, follow its output or stop it.
 
 ## [0.4.0] - 2026-12-29
 

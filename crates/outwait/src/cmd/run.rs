@@ -10,7 +10,7 @@ use outwait_core::job::{self, ColorEnv, IoMode, JobDir, JobError, JobSpec};
 use outwait_core::log::WriterOptions;
 use serde::Serialize;
 
-use super::wait::{WaitOptions, wait_and_report};
+use super::wait::{WaitOptions, hint_if_interrupted, wait_and_report};
 use crate::Failure;
 use crate::units::{parse_duration, parse_size};
 
@@ -58,7 +58,7 @@ pub(crate) struct RunArgs {
     #[command(flatten)]
     wait_options: WaitOptions,
     /// Leave out the hint on stderr, so that only the job id is printed. With `--wait`, don't say
-    /// which job runs while waiting.
+    /// which job runs while waiting or when interrupted.
     #[arg(long)]
     quiet: bool,
     /// Print one JSON object.
@@ -205,6 +205,9 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
         // Before the job starts, so a mistake in them doesn't leave one running.
         let conditions = args.wait_options.conditions(0)?;
         let (dir, _) = start(spec, waits)?;
+        if !args.quiet {
+            hint_if_interrupted(&dir)?;
+        }
         // JSON may be read together with stderr.
         let announce = !args.json && !args.quiet;
         return wait_and_report(&dir, &args.wait_options, &conditions, args.json, announce);
