@@ -11,8 +11,8 @@ The descriptions and parameters that the model sees come from `tools/list`, whic
 
 | Tool | Like | Required | Optional |
 | --- | --- | --- | --- |
-| `run` | [`ow run`](cli.md#ow-run) | `command` | `name`, `tags`, `cwd`, `env`, `io`, `reap_s`, `wait`, and `until`, `fail_on`, `stall_s`, `timeout_s`, `tail`, `max_bytes` as for `wait` |
-| `wait` | [`ow wait`](cli.md#ow-wait) | `id` | `until`, `fail_on`, `stall_s`, `timeout_s`, `since`, `tail`, `max_bytes` |
+| `run` | [`ow run`](cli.md#ow-run) | `command` | `name`, `tags`, `cwd`, `env`, `io`, `reap_s`, `wait`, and `until`, `fail_on`, `stall_s`, `timeout_s`, `tail`, `errors`, `max_bytes` as for `wait` |
+| `wait` | [`ow wait`](cli.md#ow-wait) | `id` | `until`, `fail_on`, `stall_s`, `timeout_s`, `since`, `tail`, `errors`, `max_bytes` |
 | `read` | [`ow read`](cli.md#ow-read) | `id` | `grep`, `context`, `head`, `tail`, `stream`, `since`, `max_bytes` |
 | `status` | [`ow status`](cli.md#ow-status) | `id` | |
 | `list` | [`ow ls`](cli.md#ow-ls) | | `below`, `name`, `tag`, `states`, `limit` |

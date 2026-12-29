@@ -958,6 +958,73 @@ fn read_timestamps() {
     assert!(abs.starts_with("[20") && abs.ends_with("Z] a\n"), "{abs}");
 }
 
+/// The cause is often far above the last lines.
+#[test]
+fn a_failed_wait_shows_lines_that_look_like_errors() {
+    let state = State::new();
+    let script = "seq 20; echo 'a.c:3: error: no x'; echo '  int y = x;'; seq 21 99; exit 2";
+    let shown = "\
+--- lines that look like errors ---
+20
+a.c:3: error: no x
+  int y = x;
+21
+22
+--- last 2 lines ---
+98
+99
+";
+    let run = |options: &[&str], script: &str| {
+        let mut ow = state.ow();
+        ow.args(["run", "--name", "a", "--wait", "--tail", "2"])
+            .args(options)
+            .args(["--", "sh", "-c", script])
+            .output()
+            .unwrap()
+    };
+    let output = run(&[], script);
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.starts_with(shown), "{out}");
+    let err = String::from_utf8(output.stderr).unwrap();
+    assert!(err.contains("`ow read a-1` shows all 101 lines"), "{err}");
+
+    let json = |options: &[&str], script: &str| -> Value {
+        let output = run(&[options, &["--json"]].concat(), script);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let report = json(&[], script);
+    assert_eq!(report["errors"][1]["text"], "a.c:3: error: no x");
+    assert_eq!(report["errors_truncated"], false);
+    let report = json(&["--errors", "1"], script);
+    assert_eq!(report["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(report["errors"][0]["text"], "a.c:3: error: no x");
+    // The tail keeps its half of the limit.
+    let long = format!("echo error: {}; seq 9; exit 1", "x".repeat(900));
+    let report = json(&["--max-bytes", "500"], &long);
+    assert_eq!(report["errors"], serde_json::json!([]));
+    assert_eq!(report["errors_truncated"], true);
+    assert_eq!(report["tail"][1]["text"], "9");
+
+    // Nothing to add: it worked, wasn't wanted, or is in the last lines.
+    let success = script.replace("exit 2", "exit 0");
+    for (options, script) in [
+        (&[][..], success.as_str()),
+        (&["--errors", "0"], script),
+        (&["--tail", "0"], script),
+        (&["--tail", "all"], script),
+    ] {
+        let report = json(options, script);
+        assert_eq!(
+            report["errors"],
+            serde_json::json!([]),
+            "{options:?} {script}"
+        );
+    }
+    let report = json(&[], "echo 'bad magic number' >&2; seq 9; exit 1");
+    assert_eq!(report["errors"][0]["text"], "bad magic number");
+}
+
 #[test]
 fn wait_tail_is_normalized() {
     let state = State::new();

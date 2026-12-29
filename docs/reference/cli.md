@@ -8,9 +8,9 @@ crate (`crates/outwait/src`).
 ow run    [--name NAME] [--tag TAG,…]... [--env KEY=VALUE]... [--cwd DIR] [--io hybrid|pty|pipes]
           [--color-env default|off|force] [--reap[=GRACE]] [--max-log SIZE] [--wait] [--until REGEX]
           [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none] [--tail N|all]
-          [--max-bytes SIZE] [--json] [--] COMMAND [ARGS]...
+          [--errors N] [--max-bytes SIZE] [--json] [--] COMMAND [ARGS]...
 ow wait   ID [--until REGEX] [--fail-on REGEX] [--stall DURATION] [--timeout DURATION|none]
-          [--since CURSOR] [--tail N|all] [--max-bytes SIZE] [--json]
+          [--since CURSOR] [--tail N|all] [--errors N] [--max-bytes SIZE] [--json]
 ow status ID [--json]
 ow read   ID [--grep REGEX [-C N] [-B N] [-A N]] [--head N | --tail N]
           [--stream out|err|both] [--since CURSOR]
@@ -99,7 +99,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 | `--max-log SIZE` | Cap the output log. The start and the newest output are kept; the middle is dropped and counted in `omitted_bytes`. |
 | `--wait` | Wait for the command to exit and report as `ow wait` does, with the same exit code. |
 | `--until`, `--fail-on`, `--stall` | As for `ow wait`; each makes `run` wait. |
-| `--timeout`, `--tail`, `--max-bytes` | As for `ow wait`; refused unless `run` waits: add `--wait`. |
+| `--timeout`, `--tail`, `--errors`, `--max-bytes` | As for `ow wait`; refused unless `run` waits: add `--wait`. |
 
 Human output: the job id on stdout, and a hint on stderr, which `--quiet` leaves out. JSON:
 
@@ -221,10 +221,24 @@ note: build-1 is still running; `ow wait build-1` waits again (the default; `--t
 
 ### Output in the report
 
+**If the command failed, the report starts with the lines that look like errors**
+([ADR 0025](../explanation/decisions/0025-show-likely-errors-first.md)): the first ones before the tail, with one
+line before each and three after it from the same stream, at most `--errors` lines (default 30, 0 for none).
+
+- A line looks like an error if it has a word such as `error`, `failed`, `panicked`, `denied` or `TypeError`, or a
+  mark such as `✖`. Lines about success don't, such as `test parse_error ... ok` or `0 failed`, nor do warnings.
+- Of lines that differ only in their numbers, three are shown.
+- If no line of the output looks like an error, the last lines of stderr before the tail are shown instead, at most 10.
+- With `--tail 0` there are none, unless `--errors` is given.
+
+It is a guess: there may be none in a failure that uses other words. `errors_truncated` is `true` if more lines look
+like errors.
+
 A wait's report ends with the last `--tail` lines of output (default 10, `all` for every line),
 [normalized](#normalized-view). `--max-bytes` (default `16K`, `0` for no limit) caps their total size as
 printed, in JSON form with `--json`, by leaving out the oldest lines. At least one line is always kept.
-If it left any out, `tail_truncated` is `true` in JSON, and a note says so in human mode.
+If it left any out, `tail_truncated` is `true` in JSON, and a note says so in human mode. Lines that look like
+errors count too, and get half of the limit if they need it.
 
 With `--tail all`, `"tail_truncated": false` means `tail` has all the output, except what is cut from
 lines over 2000 characters and what `omitted_bytes` counts. So this returns a quick command's
@@ -244,7 +258,21 @@ processes](../explanation/decisions/0011-a-job-ends-twice.md) go to stderr:
 warning: the command exited but left 1 process running (pid 41301); stop it with `ow kill build-1`
 ```
 
-JSON is the [job report](#job-report) with `fired` and `tail`.
+With lines that look like errors, both parts have a heading, and a note on stderr says how to read the rest:
+
+```text
+--- lines that look like errors ---
+running 61 tests
+test tests::adds_tax ... FAILED
+--
+thread 'tests::adds_tax' panicked at src/lib.rs:65:24:
+assertion `left == right` failed
+  left: 100
+ right: 107
+--- last 10 lines ---
+```
+
+JSON is the [job report](#job-report) with `fired`, `errors` and `tail`.
 
 ### Waiting for something that isn't a job
 
@@ -657,6 +685,8 @@ The JSON reply of `status`, `wait` and `run --wait`:
   "lines": {"out": 1204, "err": 17},
   "omitted_bytes": 0,
   "cursor": 49123,
+  "errors": [],
+  "errors_truncated": false,
   "tail": [{"stream": "out", "text": "done", "ts_s": 41.2, "partial": false}],
   "tail_truncated": false,
   "warnings": ["the command exited but left 1 process running (pid 41301); stop it with `ow kill build-1`"]
@@ -684,6 +714,8 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `bytes`, `lines` | Output recorded per stream. A last line without a newline counts. |
 | `omitted_bytes` | Bytes dropped by `--max-log`. |
 | `cursor` | End of the log: pass to `read --since` to read only what comes after. |
+| `errors` | `wait` only: if the command failed, lines before `tail` that look like errors, with those around them, in the same form; else `[]` ([output in the report](#output-in-the-report)). |
+| `errors_truncated` | `wait` only: more lines look like errors. |
 | `tail` | `wait` only: the last lines, normalized without color, as in `read --json` ([output in the report](#output-in-the-report)). |
 | `tail_truncated` | `wait` only: `--max-bytes` left out lines that `--tail` asked for. |
 | `warnings` | Human-readable warnings, also printed on stderr in human mode. |

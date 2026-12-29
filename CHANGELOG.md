@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A wait on a command that failed also shows the lines that look like errors**, before the last lines: in JSON as
+  `errors` and `errors_truncated`, also from `ow mcp`. `--errors N` sets how many lines (default 30, 0 for none).
 - `ow suggest` refuses loops that never end because `pgrep -f` finds the shell running them, also when they check
   something else too, such as `while pgrep -f 'make a' || ! ls out/*.o`.
 

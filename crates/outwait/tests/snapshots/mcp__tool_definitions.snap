@@ -31,6 +31,11 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "description": "Variables to set for the command.",
           "type": "object"
         },
+        "errors": {
+          "description": "If the command failed, also include the first lines before `tail` that look like errors, at most this many with the lines around them (`errors`); if none does, the last lines of stderr. Default 30; 0 for none.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "fail_on": {
           "description": "Regular expression: return when a line matches, as a failure (`fired`: `fail_match`).",
           "type": "string"
@@ -101,10 +106,15 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Wait until a job's command exits, or a condition holds, and report. `fired` says why it returned; `exit_code`, `elapsed_s`, `tail` (the last lines) and `warnings` say how the job is doing. On `timeout` or `stall` the job is still running: call `wait` again, or `kill`. After a stall, `likely_prompt` means it waits for input, which it can't get.",
+    "description": "Wait until a job's command exits, or a condition holds, and report. `fired` says why it returned; `exit_code`, `elapsed_s`, `errors` (if it failed: lines that look like errors), `tail` (the last lines) and `warnings` say how the job is doing. On `timeout` or `stall` the job is still running: call `wait` again, or `kill`. After a stall, `likely_prompt` means it waits for input, which it can't get.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "errors": {
+          "description": "If the command failed, also include the first lines before `tail` that look like errors, at most this many with the lines around them (`errors`); if none does, the last lines of stderr. Default 30; 0 for none.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "fail_on": {
           "description": "Regular expression: return when a line matches, as a failure (`fired`: `fail_match`).",
           "type": "string"

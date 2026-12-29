@@ -41,6 +41,15 @@ pub(crate) const DEFAULT_MAX_BYTES: usize = 16 << 10;
 /// How many lines a wait's report ends with by default.
 pub(crate) const DEFAULT_TAIL: usize = 10;
 
+/// How many lines a failed command's report has by default for those that look like errors.
+const DEFAULT_ERRORS: usize = 30;
+
+/// How many lines to include for errors, if `errors` was asked for. Without a tail, no output was
+/// wanted.
+pub(crate) fn error_lines(errors: Option<usize>, tail: usize) -> usize {
+    errors.unwrap_or(if tail == 0 { 0 } else { DEFAULT_ERRORS })
+}
+
 fn parse_tail(text: &str) -> Result<usize, String> {
     if text == "all" {
         Ok(usize::MAX)
@@ -74,6 +83,11 @@ pub(crate) struct WaitOptions {
     /// How many of the last lines of output to include, or `all` [default: 10].
     #[arg(long, value_name = "N|all", value_parser = parse_tail)]
     tail: Option<usize>,
+    /// If the command failed, also include the first lines before those that look like errors: at
+    /// most N with the lines around them; 0 for none [default: 30, or 0 with `--tail 0`]. If
+    /// no line does, the last lines of stderr.
+    #[arg(long, value_name = "N")]
+    errors: Option<usize>,
     /// Include at most about this much output, leaving out the oldest lines; 0 for no limit
     /// [default: 16K].
     #[arg(long, value_name = "SIZE", value_parser = parse_max_bytes)]
@@ -91,6 +105,7 @@ impl WaitOptions {
         [
             (self.timeout.is_some(), "--timeout"),
             (self.tail.is_some(), "--tail"),
+            (self.errors.is_some(), "--errors"),
             (self.max_bytes.is_some(), "--max-bytes"),
         ]
         .into_iter()
@@ -191,13 +206,15 @@ pub(crate) fn wait_and_report(
     json: bool,
 ) -> Result<u8, Failure> {
     let conditions = options.conditions(since);
+    let lines = options.tail.unwrap_or(DEFAULT_TAIL);
     let (outcome, report) = wait_report(
         dir,
         &conditions,
         TailLimit {
-            lines: options.tail.unwrap_or(DEFAULT_TAIL),
+            lines,
             max_bytes: options.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
             json,
+            errors: error_lines(options.errors, lines),
         },
     )?;
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());

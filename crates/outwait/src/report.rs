@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::time::Duration;
 
+use outwait_core::errors::{self, ErrorLine, Errors};
 use outwait_core::job::{
-    ErrorInfo, Event, IoMode, JobDir, JobState, Lingering, LostCommand, Resources,
+    ErrorInfo, Event, ExitRecord, IoMode, JobDir, JobState, Lingering, LostCommand, Resources,
 };
 use outwait_core::log::Stream;
-use outwait_core::view::{self, Line, Streams, Tail};
+use outwait_core::view::{self, Line, Streams, Summary, Tail};
 use outwait_core::wait::{Fired, Outcome};
 use serde::Serialize;
 
@@ -67,11 +68,24 @@ pub(crate) struct Report {
     lines: Counts,
     omitted_bytes: u64,
     cursor: u64,
+    /// `wait` only: lines before the tail that look like errors, if the command failed, or else
+    /// the end of stderr.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    errors: Option<Vec<JsonLine>>,
+    /// With `errors`: more lines look like errors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    errors_truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tail: Option<Vec<JsonLine>>,
     /// With `tail`: the byte limit left out lines that were asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     tail_truncated: Option<bool>,
+    /// The errors as recorded, for the human form.
+    #[serde(skip)]
+    error_lines: Vec<ErrorLine>,
+    /// The errors are the end of stderr, because no line looks like an error.
+    #[serde(skip)]
+    only_stderr: bool,
     /// The tail as recorded, for the human form.
     #[serde(skip)]
     tail_lines: Vec<Line>,
@@ -158,6 +172,10 @@ pub(crate) fn stream_name(stream: Stream) -> &'static str {
     }
 }
 
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
 fn count_lines(n: u64) -> String {
     if n == 1 {
         "1 line".to_owned()
@@ -176,6 +194,17 @@ fn millis_to_secs(millis: u64) -> f64 {
     millis as f64 / 1e3
 }
 
+fn json_lines<'a>(lines: impl Iterator<Item = &'a Line>) -> Vec<JsonLine> {
+    lines
+        .map(|line| JsonLine::new(line, &Render::JSON))
+        .collect()
+}
+
+/// Whether the command failed by itself.
+fn is_failure(exit: &ExitRecord) -> bool {
+    !exit.killed && exit.error.is_none() && exit.exit_code != Some(0)
+}
+
 /// How much output a wait's report includes, from the end.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TailLimit {
@@ -185,6 +214,8 @@ pub(crate) struct TailLimit {
     pub(crate) max_bytes: usize,
     /// Count the bytes of the JSON form, not of the text.
     pub(crate) json: bool,
+    /// If the command failed: at most this many lines for those that look like errors.
+    pub(crate) errors: usize,
 }
 
 /// Recorded bytes to keep while reading the log, when the tail has a byte limit. A line can be far
@@ -204,25 +235,62 @@ impl TailLimit {
         }
     }
 
-    /// The first of `lines` to print, so that they fit the byte limit.
-    fn first(self, lines: &[Line]) -> usize {
-        if self.max_bytes == 0 {
-            return 0;
+    /// The size of a line as printed.
+    fn size(self, line: &Line) -> usize {
+        let json = JsonLine::new(line, &Render::JSON);
+        // One more for the comma or the newline.
+        1 + if self.json {
+            serde_json::to_string(&json).map_or(0, |json| json.len())
+        } else {
+            json.text.len()
         }
-        let mut left = self.max_bytes;
-        let fitting = lines.iter().rev().take_while(|line| {
-            let json = JsonLine::new(line, &Render::JSON);
-            // One more for the comma or the newline.
-            let len = 1 + if self.json {
-                serde_json::to_string(&json).map_or(0, |json| json.len())
-            } else {
-                json.text.len()
-            };
+    }
+
+    /// How many of `lines`, from the first on, fit into `bytes`.
+    fn fitting<'a>(self, lines: impl Iterator<Item = &'a Line>, bytes: usize) -> usize {
+        let mut left = bytes;
+        let fitting = lines.take_while(|line| {
+            let len = self.size(line);
             let fits = len <= left;
             left = left.saturating_sub(len);
             fits
         });
-        lines.len() - fitting.count().max(1).min(lines.len())
+        fitting.count()
+    }
+
+    /// The first of `lines` to print, so that they fit into `bytes`, but at least the last.
+    fn first(self, lines: &[Line], bytes: usize) -> usize {
+        if self.max_bytes == 0 {
+            return 0;
+        }
+        let fitting = self.fitting(lines.iter().rev(), bytes);
+        lines.len() - fitting.max(1).min(lines.len())
+    }
+
+    /// Where the tail starts in `summary.tail`, and the lines before it that look like errors.
+    /// They get at least half of the byte limit if they need it.
+    fn with_errors(self, dir: &JobDir, summary: &Summary) -> Result<(usize, Errors), Failure> {
+        let (lines, max_bytes) = (&summary.tail, self.max_bytes);
+        let first = self.first(lines, max_bytes);
+        let total = summary.lines.out + summary.lines.err;
+        let below = |first| total.saturating_sub(count(lines.len() - first));
+        if self.errors == 0 || below(first) == 0 {
+            return Ok((first, Errors::default()));
+        }
+        let half = self.first(lines, max_bytes / 2);
+        let log = dir.file(outwait_core::job::files::LOG);
+        let mut errors = errors::find(&log, below(half), self.errors)?;
+        if errors.lines.is_empty() {
+            return Ok((first, errors));
+        }
+        if max_bytes > 0 {
+            let used: usize = lines[half..].iter().map(|line| self.size(line)).sum();
+            let left = max_bytes.saturating_sub(used);
+            let fitting = self.fitting(errors.lines.iter().map(|line| &line.line), left);
+            errors.truncated |= errors.lines[fitting..].iter().any(|line| line.matched);
+            errors.lines.truncate(fitting);
+        }
+        Ok((half, errors))
     }
 }
 
@@ -246,8 +314,6 @@ impl Report {
             tail.map_or(Tail::NONE, TailLimit::while_reading),
             Streams::Both,
         )?;
-        let first = tail.map_or(0, |tail| tail.first(&summary.tail));
-        summary.tail.drain(..first);
         let now = now_unix_ms();
         let (state_name, draining, exit) = match &state {
             JobState::Running => ("running", false, None),
@@ -255,6 +321,13 @@ impl Report {
             JobState::Lost => ("lost", false, None),
             _ => ("starting", false, None),
         };
+        let failed = fired == Some(Fired::Exit) && exit.as_ref().is_some_and(is_failure);
+        let (first, errors) = match tail {
+            Some(tail) if failed => tail.with_errors(dir, &summary)?,
+            Some(tail) => (tail.first(&summary.tail, tail.max_bytes), Errors::default()),
+            None => (0, Errors::default()),
+        };
+        summary.tail.drain(..first);
         let elapsed_s = match (&exit, started) {
             (Some(exit), _) => Some(millis_to_secs(exit.elapsed_ms)),
             (None, Some((since, ..))) => Some(millis_to_secs(now.saturating_sub(since))),
@@ -307,14 +380,12 @@ impl Report {
             },
             omitted_bytes: summary.omitted_bytes,
             cursor: summary.end,
-            tail: tail.map(|_| {
-                summary
-                    .tail
-                    .iter()
-                    .map(|line| JsonLine::new(line, &Render::JSON))
-                    .collect()
-            }),
+            errors: tail.map(|_| json_lines(errors.lines.iter().map(|line| &line.line))),
+            errors_truncated: tail.map(|_| errors.truncated),
+            tail: tail.map(|_| json_lines(summary.tail.iter())),
             tail_truncated: tail.map(|_| first > 0 || summary.tail_truncated),
+            error_lines: errors.lines,
+            only_stderr: errors.only_stderr,
             tail_lines: summary.tail,
             warnings: Vec::new(),
         };
@@ -447,10 +518,25 @@ impl Report {
                 )?;
             }
             let render = Render::new(false, color, MAX_LINE_CHARS);
+            self.print_errors(out, &render)?;
             for line in &self.tail_lines {
                 writeln!(out, "{}", render.text(line))?;
             }
             writeln!(out, "{}", self.outcome())?;
+            if !self.error_lines.is_empty() {
+                let more = if self.errors_truncated == Some(true) {
+                    "more lines look like errors; "
+                } else {
+                    ""
+                };
+                writeln!(
+                    err,
+                    "note: {more}`ow read {id}` shows all {}, `ow read {id} --grep REGEX -C 5` \
+                     searches them",
+                    count_lines(self.lines.out + self.lines.err),
+                    id = self.id
+                )?;
+            }
         } else {
             writeln!(out, "{}", self.outcome())?;
             writeln!(out, "  command: {}", self.argv.join(" "))?;
@@ -486,6 +572,30 @@ impl Report {
             )?;
         }
         self.print_warnings(err)
+    }
+
+    /// The lines that look like errors, and a heading for the tail, if there are any.
+    fn print_errors(&self, out: &mut impl Write, render: &Render) -> io::Result<()> {
+        if self.error_lines.is_empty() {
+            return Ok(());
+        }
+        let heading = if self.only_stderr {
+            "last lines of stderr"
+        } else {
+            "lines that look like errors"
+        };
+        writeln!(out, "--- {heading} ---")?;
+        for line in &self.error_lines {
+            if line.after_gap {
+                writeln!(out, "--")?;
+            }
+            writeln!(out, "{}", render.text(&line.line))?;
+        }
+        if !self.tail_lines.is_empty() {
+            let last = count_lines(count(self.tail_lines.len()));
+            writeln!(out, "--- last {last} ---")?;
+        }
+        Ok(())
     }
 
     /// The warnings, one `warning: ...` line each.
