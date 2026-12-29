@@ -55,7 +55,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "type": "integer"
         },
         "name": {
-          "description": "Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ...",
+          "description": "Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ... Default: a name from the command, such as `cargo-test`.",
           "type": "string"
         },
         "reap_s": {

@@ -247,6 +247,8 @@ pub struct JobSpec {
     pub env: Vec<(OsString, OsString)>,
     /// Optional name; the id becomes `<name>-<n>`.
     pub name: Option<String>,
+    /// Whether `name` was made from the command, so that [`gc`] treats the job as one without a name.
+    pub name_from_command: bool,
     /// Tags to find the job by, among others with the same tag.
     pub tags: BTreeSet<String>,
     /// Log segment size and cap.
@@ -273,6 +275,7 @@ impl JobSpec {
             started_from: None,
             env: Vec::new(),
             name: None,
+            name_from_command: false,
             tags: BTreeSet::new(),
             log: WriterOptions::default(),
             reap: None,
@@ -580,6 +583,7 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
         id,
         short_id: Some(short_id),
         name: spec.name.clone(),
+        name_from_command: spec.name_from_command,
         tags: spec.tags.clone(),
         argv,
         cwd,

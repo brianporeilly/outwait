@@ -94,5 +94,5 @@ ow suggest 'cargo test 2>&1 | tail -20'
 ## Check it works
 
 Ask Claude to "run the test suite with outwait and tell me how it went". It should call
-`ow run --name test -- …`, then `ow wait test --json`, and answer from `exit_code` and `tail`.
+`ow run -- …`, then `ow wait NAME --json`, and answer from `exit_code` and `tail`.
 `ow status test` in your own terminal shows the same job.

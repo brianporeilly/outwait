@@ -28,14 +28,14 @@ If none applies, commands fail with `no_state_dir`.
 | Started with | Id | Example |
 | --- | --- | --- |
 | a name | `<name>-<n>`, `n` one more than the highest existing `n` for that name, from 1 | `build-1`, `build-2` |
-| no name | 8 random characters from `0123456789abcdefghjkmnpqrstvwxyz` | `k3x9q2mf` |
+| no name | the same, with a [name from the command](cli.md#names-from-commands) | `cargo-test-1` |
+| no name, before v0.6.0 | 8 random characters from `0123456789abcdefghjkmnpqrstvwxyz` | `k3x9q2mf` |
 
 A name is 1 to 64 ASCII letters, digits, `_`, `.` or `-`, starting with a letter or digit;
 anything else fails with `invalid_name`. The id is also the directory name. Creating the
 directory is what claims an id, so two jobs started at once never share one.
 
-Every job also has a **short id**, 8 random characters as above; for a job without a name it is the same as the id. It is
-only in `meta.json`.
+Every job also has a **short id**, 8 random characters as in the last row. It is only in `meta.json`.
 
 Entries of `<state>/jobs/` whose name starts with `.` are not jobs: `ow gc` renames a job to
 `.removing-<id>` before deleting it, and deletes such leftovers on its next run. Readers skip
@@ -63,7 +63,7 @@ ignored: adding a field doesn't change `"v"`.
 ### `meta.json`
 
 ```json
-{"v":1,"id":"build-1","short_id":"3f9a2c1b","name":"build","tags":["session-42"],"argv":["cargo","build"],"cwd":"/home/me/project","started_from":null,"env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
+{"v":1,"id":"build-1","short_id":"3f9a2c1b","name":"build","name_from_command":false,"tags":["session-42"],"argv":["cargo","build"],"cwd":"/home/me/project","started_from":null,"env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
 ```
 
 | Field | Type | Meaning |
@@ -71,7 +71,8 @@ ignored: adding a field doesn't change `"v"`.
 | `v` | integer | schema version, `1` |
 | `id` | string | the job id |
 | `short_id` | string | the [short id](#job-ids); absent in jobs from before v0.6.0: then it is the id if the job has no name, and otherwise there is none |
-| `name` | string or null | the name the job was started with |
+| `name` | string or null | the job's name; null only for jobs without one from before v0.6.0 |
+| `name_from_command` | boolean | whether the name was made from the command, because none was given; absent means false |
 | `tags` | array of strings | the tags the job was started with, sorted; absent in jobs from before tags, meaning none |
 | `argv` | array of strings | the command and its arguments, run without a shell |
 | `cwd` | string | absolute working directory of the command |

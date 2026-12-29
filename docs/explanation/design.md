@@ -90,7 +90,7 @@ records `cwd`, so `ow ls --here` can filter. Directories `0700`, files `0600`
 
 ### Job IDs
 
-`--name build` ⇒ `build-1`, `build-2`, …; without a name, a short random id.
+`--name build` ⇒ `build-1`, `build-2`, …; without a name, `cargo test` ⇒ `cargo-test-1`.
 Commands that take an id also accept a bare name, meaning its latest job in the current project first, and the start of a
 short id ([ADR 0027](decisions/0027-jobs-are-named-after-their-command.md)).
 

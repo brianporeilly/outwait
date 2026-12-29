@@ -14,9 +14,9 @@ Run commands that can take more than a minute (builds, test suites, container bu
 installs, scans) with `ow` instead of directly, `nohup`, or `&`. The output is kept in full and
 nothing is lost if a tool call times out.
 
-1. Start: `ow run --name NAME -- COMMAND ARGS...`. It prints a job id such as `NAME-1` at once.
-   Use a short name for the task (`build`, `test`, `server`); `NAME` alone then means its newest
-   job.
+1. Start: `ow run -- COMMAND ARGS...`. It prints a job id such as `cargo-test-1` at once. The
+   name is made from the command, and `NAME` alone (`cargo-test`) means its newest job. Choose a name with
+   `--name NAME` if you run several commands like it.
 2. For a server or watcher, start and wait until it is ready in one step:
    `ow run --name server --until 'Listening on' --fail-on '^(error|panic)' -- COMMAND`.
 3. Wait: `ow wait NAME --json`. It returns when the command exits and prints JSON

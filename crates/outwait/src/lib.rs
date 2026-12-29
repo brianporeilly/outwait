@@ -6,6 +6,7 @@
 mod cmd;
 mod display;
 mod mcp;
+mod name;
 mod report;
 mod shell;
 mod shell_timeout;

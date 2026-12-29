@@ -433,7 +433,7 @@ fn run_properties(timeout: Duration) -> Map<String, Value> {
             "minItems": 1,
             "description": "The program and its arguments, for example [\"cargo\", \"test\"]. No shell is involved; for pipes or `&&` use [\"sh\", \"-c\", \"...\"].",
         })),
-        ("name".to_owned(), text("Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ...")),
+        ("name".to_owned(), text("Short name for the job, such as `build`; its id becomes `build-1`, `build-2`, ... Default: a name from the command, such as `cargo-test`.")),
         ("tags".to_owned(), json!({
             "type": "array",
             "items": { "type": "string" },

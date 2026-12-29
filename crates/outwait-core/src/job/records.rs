@@ -82,8 +82,11 @@ pub struct Meta {
     /// Random characters that no other job has: see [`Meta::short_id`].
     #[serde(default)]
     pub(crate) short_id: Option<String>,
-    /// The `--name` the job was started with, if any.
+    /// The job's name, if it has one.
     pub name: Option<String>,
+    /// Whether the name was made from the command, because none was given.
+    #[serde(default)]
+    pub name_from_command: bool,
     /// The tags the job was started with, to find it by.
     #[serde(default)]
     pub tags: BTreeSet<String>,
@@ -118,7 +121,7 @@ impl Meta {
     /// is removed. `None` for named jobs from before short ids.
     #[must_use]
     pub fn short_id(&self) -> Option<&str> {
-        // Unnamed jobs have always had such an id.
+        // Jobs without a name have always had such an id.
         let unnamed = self.name.is_none().then_some(self.id.as_str());
         self.short_id.as_deref().or(unnamed)
     }
