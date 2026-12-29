@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ow suggest --shell-timeout DURATION|none`, or `OUTWAIT_SHELL_TIMEOUT` in the environment, says how long the
+  harness lets a shell line run. Suggested waits then last almost that long, instead of always 100 seconds.
+
 ## [0.3.0] - 2026-12-24
 
 Helps agents keep a build's exit code and wait without loops, also for things that `ow` didn't start.

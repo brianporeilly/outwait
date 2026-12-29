@@ -21,12 +21,12 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_mins(9);
 
 /// A `--timeout` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Timeout {
+pub(crate) enum Timeout {
     After(Duration),
     Never,
 }
 
-fn parse_timeout(text: &str) -> Result<Timeout, String> {
+pub(crate) fn parse_timeout(text: &str) -> Result<Timeout, String> {
     if text == "none" {
         Ok(Timeout::Never)
     } else {

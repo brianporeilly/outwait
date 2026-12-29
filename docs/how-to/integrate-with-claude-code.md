@@ -80,6 +80,10 @@ Instructions get forgotten in a long session. A hook can refuse builds or tests 
 }
 ```
 
+The waits it suggests end before Claude Code's default limit of 2 minutes for a command. If you raised that
+limit, for example to 30 minutes with `BASH_DEFAULT_TIMEOUT_MS`, use `ow suggest --hook --shell-timeout 30m`, so that
+a long build takes one call instead of many.
+
 [`ow suggest`](../reference/cli.md#ow-suggest) lists what it refuses. Try it on a command first:
 
 ```sh

@@ -19,6 +19,9 @@ Options:
       --background
           The line will run in the background, and the agent is told when it ends: waiting is fine then. With `--hook`, `tool_input.run_in_background` says so
 
+      --shell-timeout <DURATION|none>
+          How long the harness lets a shell line run, or `none` for no limit [default: `OUTWAIT_SHELL_TIMEOUT`, or 2m]. Suggested waits end shortly before that
+
       --json
           Print one JSON object
 

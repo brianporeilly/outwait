@@ -554,6 +554,58 @@ fn wait_reports_a_signal_as_128_plus_n() {
     assert_eq!(reply["exit_code"], Value::Null);
 }
 
+/// With a long limit, one wait is enough for most builds.
+#[test]
+fn suggest_knows_the_shell_timeout() {
+    let state = State::new();
+    let suggest = |args: &[&str], env: &str| {
+        let mut ow = state.ow();
+        let output = ow
+            .env("OUTWAIT_SHELL_TIMEOUT", env)
+            .arg("suggest")
+            .args(args)
+            .write_stdin(r#"{"tool_input":{"command":"make | tail"}}"#)
+            .output()
+            .unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (output.status.code(), String::from_utf8(text).unwrap())
+    };
+    for (args, env, code, wait) in [
+        (&["make | tail"][..], "", 1, "--timeout 100s"),
+        (&["make | tail"], "30m", 1, "--timeout 1780s"),
+        (
+            &["--shell-timeout", "10m", "make | tail"],
+            "30m",
+            1,
+            "--timeout 580s",
+        ),
+        (
+            &["--shell-timeout", "none", "make | tail"],
+            "",
+            1,
+            "--timeout none",
+        ),
+        (&["--hook"], "30m", 2, "--timeout 1780s"),
+        (
+            &["--hook", "--shell-timeout", "10m"],
+            "",
+            2,
+            "--timeout 580s",
+        ),
+        // A hook that is set up wrongly mustn't refuse anything.
+        (
+            &["--hook"],
+            "soon",
+            125,
+            "OUTWAIT_SHELL_TIMEOUT: invalid duration `soon`",
+        ),
+    ] {
+        let (exit, text) = suggest(args, env);
+        assert_eq!(exit, Some(code), "{args:?} {env}: {text}");
+        assert!(text.contains(wait), "{args:?} {env}: {text}");
+    }
+}
+
 #[test]
 fn wait_reports_a_lost_job_with_125() {
     let state = State::new();
