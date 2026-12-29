@@ -1022,7 +1022,13 @@ a.c:3: error: no x
             "{options:?} {script}"
         );
     }
-    let report = json(&[], "echo 'bad magic number' >&2; seq 9; exit 1");
+    // Stdout and stderr are separate pipes, so go on only once the line on stderr is in the log.
+    let script = format!(
+        "echo 'bad magic number' >&2; \
+         until grep -rqs 'bad magic' '{}'/jobs/*/log; do sleep 0.01; done; seq 9; exit 1",
+        state.path().display()
+    );
+    let report = json(&[], &script);
     assert_eq!(report["errors"][0]["text"], "bad magic number");
     let hint = report["hint"].as_str().unwrap();
     assert!(hint.contains("10 lines (9 stdout, 1 stderr)"), "{hint}");
