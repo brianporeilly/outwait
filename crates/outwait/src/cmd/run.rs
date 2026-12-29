@@ -127,6 +127,7 @@ fn segment_size(max_log: u64) -> u64 {
 pub(crate) struct Reply {
     v: u32,
     id: String,
+    short_id: Option<String>,
     pid: u32,
     state: &'static str,
     dir: PathBuf,
@@ -166,6 +167,7 @@ pub(crate) fn start(mut spec: JobSpec, waits: bool) -> Result<(JobDir, Option<Re
             let reply = Reply {
                 v: 1,
                 id: started.id,
+                short_id: started.dir.meta()?.short_id().map(Into::into),
                 pid: started.pid,
                 state: "running",
                 dir: started.dir.path().to_owned(),
@@ -184,11 +186,12 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
             "`{option}` needs `--wait`: without it, `ow run` returns as soon as the command has started. Nothing was started"
         )));
     }
-    let cwd = match args.cwd {
-        Some(cwd) => cwd,
-        None => std::env::current_dir()?,
+    let (cwd, started_from) = match args.cwd {
+        Some(cwd) => (cwd, std::env::current_dir().ok()),
+        None => (std::env::current_dir()?, None),
     };
     let mut spec = JobSpec::new(args.command, cwd);
+    spec.started_from = started_from;
     spec.name = args.name;
     spec.tags = args.tag.into_iter().collect();
     spec.env = args.env;

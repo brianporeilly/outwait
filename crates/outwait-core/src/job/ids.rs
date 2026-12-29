@@ -1,4 +1,4 @@
-//! Job ids: `<name>-<n>` for named jobs, a short random id otherwise.
+//! Job ids: `<name>-<n>` for named jobs, random characters otherwise. Short ids are random too.
 
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -71,33 +71,34 @@ pub(crate) fn allocate(jobs: &Path, name: Option<&str>) -> Result<(String, PathB
 
 /// One more than the highest `n` of existing `<name>-<n>` jobs, starting at 1.
 fn next_number(jobs: &Path, name: &str) -> Result<u64, JobError> {
-    Ok(highest_number(jobs, name)?.saturating_add(1))
+    let highest = numbers(jobs, name)?.into_iter().max().unwrap_or(0);
+    Ok(highest.saturating_add(1))
 }
 
-/// The id of the latest `<name>-<n>` job (highest `n`), if there is one.
-pub(crate) fn latest(jobs: &Path, name: &str) -> Result<Option<String>, JobError> {
+/// The ids of the `<name>-<n>` jobs, highest `n` first.
+pub(crate) fn newest_first(jobs: &Path, name: &str) -> Result<Vec<String>, JobError> {
     if !jobs.exists() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let highest = highest_number(jobs, name)?;
-    Ok((highest > 0).then(|| format!("{name}-{highest}")))
+    let mut numbers = numbers(jobs, name)?;
+    numbers.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(numbers.iter().map(|n| format!("{name}-{n}")).collect())
 }
 
-/// The highest `n` of existing `<name>-<n>` jobs, or 0.
-fn highest_number(jobs: &Path, name: &str) -> Result<u64, JobError> {
+/// The `n` of the existing `<name>-<n>` jobs, in no particular order.
+fn numbers(jobs: &Path, name: &str) -> Result<Vec<u64>, JobError> {
     let entries = fs::read_dir(jobs).map_err(JobError::io(jobs))?;
-    let mut highest = 0;
+    let mut numbers = Vec::new();
     for entry in entries {
         let entry = entry.map_err(JobError::io(jobs))?;
-        if let Some(n) = entry
-            .file_name()
-            .to_str()
-            .and_then(|file| number_of(file, name))
-        {
-            highest = highest.max(n);
-        }
+        numbers.extend(
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|file| number_of(file, name)),
+        );
     }
-    Ok(highest)
+    Ok(numbers)
 }
 
 /// `Some(n)` if `id` is `<name>-<n>`, with `n` written without leading zeros.
@@ -109,7 +110,8 @@ fn number_of(id: &str, name: &str) -> Option<u64> {
     canonical.then(|| digits.parse().ok()).flatten()
 }
 
-fn random_id() -> String {
+/// 8 random characters.
+pub(crate) fn random_id() -> String {
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u128(
         SystemTime::now()
@@ -178,21 +180,22 @@ mod tests {
     }
 
     #[test]
-    fn latest_of_a_name() {
+    fn jobs_of_a_name() {
+        let none: [&str; 0] = [];
         let jobs = tempfile::tempdir().unwrap();
-        assert_eq!(latest(&jobs.path().join("missing"), "build").unwrap(), None);
-        assert_eq!(latest(jobs.path(), "build").unwrap(), None);
+        assert_eq!(
+            newest_first(&jobs.path().join("missing"), "build").unwrap(),
+            none
+        );
+        assert_eq!(newest_first(jobs.path(), "build").unwrap(), none);
         for id in ["build-1", "build-3", "build-2", "builder-9", "build-1-7"] {
             fs::create_dir(jobs.path().join(id)).unwrap();
         }
         assert_eq!(
-            latest(jobs.path(), "build").unwrap().as_deref(),
-            Some("build-3")
+            newest_first(jobs.path(), "build").unwrap(),
+            ["build-3", "build-2", "build-1"]
         );
-        assert_eq!(
-            latest(jobs.path(), "build-1").unwrap().as_deref(),
-            Some("build-1-7")
-        );
+        assert_eq!(newest_first(jobs.path(), "build-1").unwrap(), ["build-1-7"]);
     }
 
     #[test]

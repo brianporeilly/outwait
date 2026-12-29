@@ -25,6 +25,7 @@ pub(crate) struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     event: Option<&'static str>,
     pub(crate) id: String,
+    short_id: Option<String>,
     name: Option<String>,
     tags: BTreeSet<String>,
     argv: Vec<String>,
@@ -303,6 +304,16 @@ impl TailLimit {
     }
 }
 
+/// When the command started, its process id and how its streams are connected, if it has started.
+fn started(dir: &JobDir) -> Result<Option<(u64, u32, Option<IoMode>)>, Failure> {
+    Ok(dir.events()?.into_iter().find_map(|event| match event {
+        Event::Started {
+            unix_ms, pid, io, ..
+        } => Some((unix_ms, pid, io)),
+        _ => None,
+    }))
+}
+
 impl Report {
     /// Reads everything about the job. `tail` adds its last lines (for `wait`).
     pub(crate) fn build(
@@ -312,12 +323,7 @@ impl Report {
     ) -> Result<Self, Failure> {
         let meta = dir.meta()?;
         let state = dir.state()?;
-        let started = dir.events()?.into_iter().find_map(|event| match event {
-            Event::Started {
-                unix_ms, pid, io, ..
-            } => Some((unix_ms, pid, io)),
-            _ => None,
-        });
+        let started = started(dir)?;
         let mut summary = view::summarize(
             &dir.file(outwait_core::job::files::LOG),
             tail.map_or(Tail::NONE, TailLimit::while_reading),
@@ -352,6 +358,7 @@ impl Report {
         let mut report = Self {
             v: 1,
             event: None,
+            short_id: meta.short_id().map(Into::into),
             id: meta.id.clone(),
             name: meta.name.clone(),
             tags: meta.tags,
@@ -604,6 +611,9 @@ impl Report {
             }
         } else {
             writeln!(out, "{}", self.outcome())?;
+            if let Some(short_id) = &self.short_id {
+                writeln!(out, "  short:   {short_id}")?;
+            }
             writeln!(out, "  command: {}", self.argv.join(" "))?;
             writeln!(out, "  cwd:     {}", self.cwd)?;
             if let Some(pid) = self.pid {

@@ -4,6 +4,7 @@
 use std::io::{BufRead, Read};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::Output;
 use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
@@ -104,11 +105,15 @@ impl Drop for State {
     }
 }
 
-fn stdout(output: &std::process::Output) -> String {
+fn parsed(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
+}
+
+fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-fn stderr(output: &std::process::Output) -> String {
+fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
@@ -1426,6 +1431,104 @@ fn ls_lists_newest_first_with_filters() {
     assert!(lines[1].starts_with(&format!("{running} ")), "{table}");
     assert!(lines[1].contains(" running "), "{table}");
     state.ow().args(["kill", &running]).assert().success();
+}
+
+/// `ow` in a new directory `name` of `parent`, which is a project of its own.
+fn ow_in_project(state: &State, parent: &Path, name: &str) -> impl Fn(&[&str]) -> Output {
+    let project = parent.join(name);
+    std::fs::create_dir_all(project.join(".git")).expect("creates the project");
+    let ow = state.ow();
+    let (program, state) = (ow.get_program().to_owned(), state.path().to_owned());
+    move |args| {
+        Command::new(&program)
+            .current_dir(&project)
+            .env("OUTWAIT_DIR", &state)
+            .env_remove("OUTWAIT_TAGS")
+            .env_remove("OUTWAIT_SHELL_TIMEOUT")
+            .args(args)
+            .output()
+            .expect("ow runs")
+    }
+}
+
+#[test]
+fn names_look_in_the_project_first() {
+    let state = State::new();
+    let root = tempfile::tempdir().unwrap();
+    let a = ow_in_project(&state, root.path(), "a");
+    let b = ow_in_project(&state, root.path(), "b");
+    let testbin = outwait_testbin::path();
+    let testbin = testbin.to_str().unwrap();
+    for (ow, text) in [(&a as &dyn Fn(&[&str]) -> Output, "of a"), (&b, "of b")] {
+        let line = format!("out:{text}");
+        let ran = ow(&["run", "--wait", "--name", "build", "--", testbin, &line]);
+        assert!(ran.status.success(), "{ran:?}");
+    }
+    let read = a(&["read", "build"]);
+    assert_eq!(stdout(&read), "of a\n");
+    assert_eq!(stderr(&read), "");
+    assert_eq!(stdout(&b(&["read", "build"])), "of b\n");
+
+    // Another project gets the newest one, and is told so.
+    let c = ow_in_project(&state, root.path(), "c");
+    let read = c(&["read", "build"]);
+    assert_eq!(stdout(&read), "of b\n");
+    assert!(
+        stderr(&read).starts_with("note: this project has no job `build`; build-2 was started in "),
+        "{read:?}"
+    );
+    // JSON may be read together with stderr.
+    let status = c(&["status", "build", "--json"]);
+    assert_eq!(stderr(&status), "");
+    assert_eq!(parsed(&status)["id"], "build-2");
+}
+
+#[test]
+fn kill_by_name_stays_in_the_project() {
+    let state = State::new();
+    let root = tempfile::tempdir().unwrap();
+    let a = ow_in_project(&state, root.path(), "a");
+    let b = ow_in_project(&state, root.path(), "b");
+    let testbin = outwait_testbin::path();
+    let testbin = testbin.to_str().unwrap();
+    let out = root.path().to_str().unwrap();
+    // Its working directory is in no project, but it was started from this one.
+    let run = ["run", "--json", "--name", "server", "--cwd", out, "--"];
+    let started = parsed(&a(&[&run[..], &[testbin, "sleep:60000"]].concat()));
+    let short_id = started["short_id"].as_str().unwrap();
+    for not_exact in ["server", &short_id[..5]] {
+        let refused = b(&["kill", not_exact]);
+        assert_eq!(refused.status.code(), Some(125), "{refused:?}");
+        assert!(
+            stderr(&refused).contains("`ow kill server-1` stops it"),
+            "{refused:?}"
+        );
+    }
+    let refused = parsed(&b(&["kill", "server", "--json"]));
+    assert_eq!(refused["error"]["code"], "job_elsewhere");
+    assert_eq!(refused["id"], "server-1");
+    assert_eq!(
+        parsed(&b(&["status", "server", "--json"]))["state"],
+        "running"
+    );
+    // From its own project the name is enough, and the short id is exact everywhere.
+    assert!(a(&["kill", "server"]).status.success());
+    assert!(b(&["kill", short_id]).status.success());
+}
+
+#[test]
+fn short_ids_are_shown_and_found() {
+    let state = State::new();
+    let id = state.finished("build", &["out:hello"]);
+    let (status, _) = state.json(&["status", &id]);
+    let short_id = status["short_id"].as_str().unwrap();
+    assert_eq!(short_id.len(), 8);
+    let (jobs, _) = state.json(&["ls"]);
+    assert_eq!(jobs["jobs"][0]["short_id"], short_id);
+    let table = state.ow().arg("ls").output().unwrap();
+    assert!(stdout(&table).contains(short_id), "{table:?}");
+    let (read, _) = state.json(&["read", &short_id[..6]]);
+    assert_eq!(read["id"], &*id);
 }
 
 #[test]

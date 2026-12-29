@@ -1,6 +1,6 @@
 # 0027. Jobs are named after their command
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-29
 
 ## Context
@@ -37,7 +37,7 @@ Without `--name`, a job is named after its command: the program, and its subcomm
 
 ### A short id for every job
 
-Every job, named or not, also gets a **short id**: 8 random characters, as unnamed jobs have today. It is never used again, so it is
+Every job, named or not, also gets a **short id**: 8 random characters, as unnamed jobs have today. It isn't used again when the job is removed, so it is
 the exact reference for scripts.
 
 - It is `short_id` in JSON and `meta.json`, and a column in `ow ls`.
@@ -54,12 +54,17 @@ In this order: an exact id, a name, the start of a short id. For a name, **the c
 2. Otherwise the newest one anywhere, with a note that says where it was started.
 
 **`ow kill` leaves out step 2.** It fails and names the exact id to use, because stopping another project's job can't be taken
-back. In `ow mcp`, which can't know the project, names work as today.
+back. It treats the start of a short id the same way. A job started with `--cwd` belongs to the project it was started from,
+too. In `ow mcp`, which can't know the project, names work as today.
 
 ### Cleaning up
 
 For `ow gc --keep`, jobs named after their command count as one name together, as unnamed jobs do today. Otherwise the
 last log of every command ever run would stay forever. `meta.json` records where the name came from.
+
+### Suggestions
+
+`ow suggest` leaves out `--name`, because the job gets a name anyway, so the line to run is shorter.
 
 ## Alternatives considered
 

@@ -403,7 +403,7 @@ fn duration(description: &str) -> Value {
 }
 
 fn job_id() -> Value {
-    text("Job id, or a name for that name's newest job.")
+    text("Job id, the start of its `short_id`, or a name for that name's newest job.")
 }
 
 /// The parameters that `run` and `wait` share.

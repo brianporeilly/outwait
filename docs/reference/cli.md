@@ -30,8 +30,18 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
 
 ## Common rules
 
-- **`ID`** is a job id (`build-3`, `k7m2q9`) or a job name, which means that name's newest job.
-  Jobs live in the state directory described in the [job directory reference](job-directory.md)
+- **`ID`** is one of these, tried in this order:
+  - a **job id**: `build-3`;
+  - a **job name**: `build` means the newest job of that name that was started in the current project, or else the newest one
+    anywhere, with a note on stderr (not with `--json`). The project is the closest directory upwards with a `.git`,
+    or the current directory if there is none, and everything below it. A job started with `--cwd` counts for both
+    directories;
+  - the **start of a short id**, from 3 characters on: `3f9` for `3f9a2c1b`. If it fits several jobs, the command fails with
+    `ambiguous_id` and lists them. Every job has a short id, which `ow ls` shows. It isn't used again
+    after the job is removed, as `build-3` can be.
+
+  `ow kill` doesn't stop a job of another project by its name or the start of its short id; it fails with
+  `job_elsewhere` and names the job id to use. Jobs live in the state directory described in the [job directory reference](job-directory.md)
   (`$OUTWAIT_DIR` overrides it).
 - **Durations** are a number with `ms`, `s`, `m`, `h` or `d` (`500ms`, `30s`, `1.5m`, `7d`); a
   bare number is seconds.
@@ -43,7 +53,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
   changing one bumps it.
 - **Errors** print `outwait: MESSAGE` on stderr, or with `--json` an object on stdout:
   `{"v":1,"id":"…","error":{"code":"…","message":"…"}}` (`id` only when the job is known).
-  Codes are stable, for example `job_not_found`, `invalid_name`, `invalid_tag`, `spawn_failed`,
+  Codes are stable, for example `job_not_found`, `ambiguous_id`, `job_elsewhere`, `invalid_name`, `invalid_tag`, `spawn_failed`,
   `process_list_failed`, `io`, and `invalid_arguments`.
 - **Repeated options:** of `--timeout`, `--stall`, `--head`, `--tail` and `--max-bytes` the last one counts, and
   `--json`, `--wait` and `--quiet` may be repeated. Other options that take one value, such as `--until`, are
@@ -104,7 +114,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 Human output: the job id on stdout, and a hint on stderr, which `--quiet` leaves out. JSON:
 
 ```json
-{"v":1,"id":"build-1","pid":41207,"state":"running","dir":"/home/me/.local/state/outwait/jobs/build-1"}
+{"v":1,"id":"build-1","short_id":"3f9a2c1b","pid":41207,"state":"running","dir":"/home/me/.local/state/outwait/jobs/build-1"}
 ```
 
 When it waits, the output is `ow wait`'s instead. A command that can't start is still a job: its
@@ -521,12 +531,12 @@ Lists jobs, newest first.
 | `--limit N` | Show at most N jobs. Default 20; a note on stderr says how many more there are. |
 | `--all` | Show every job. |
 
-Human output is a table: id, state, exit code (or `signal N`, or `error` if the command couldn't
+Human output is a table: id, short id, state, exit code (or `signal N`, or `error` if the command couldn't
 start), how long ago it started, how long it ran, its size on disk and its command, cut at 60
 characters. With no jobs, `no jobs` goes to stderr. JSON:
 
 ```json
-{"v":1,"jobs":[{"id":"build-2","name":"build","tags":[],"argv":["cargo","build"],"cwd":"/src/app",
+{"v":1,"jobs":[{"id":"build-2","short_id":"3f9a2c1b","name":"build","tags":[],"argv":["cargo","build"],"cwd":"/src/app",
   "state":"exited","draining":false,"exit_code":0,"signal":null,"killed":false,"error":null,
   "created_unix_ms":1797892353757,"elapsed_s":41.2,"disk_bytes":182733}],"more":0}
 ```
@@ -692,6 +702,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 {
   "v": 1,
   "id": "build-1",
+  "short_id": "3f9a2c1b",
   "name": "build",
   "tags": ["session-42"],
   "argv": ["make", "-j8"],
@@ -724,6 +735,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 
 | Field | Meaning |
 | --- | --- |
+| `short_id` | The job's [short id](#common-rules); `null` for a named job from before v0.6.0. |
 | `fired` | `wait` only: `fail_match`, `match`, `exit`, `lost`, `stall` or `timeout`. |
 | `match` | `wait` only, for `match` and `fail_match`: the line and the cursor after it ([matching](#matching)). |
 | `likely_prompt` | `wait` only, for `stall`: the last line looks like a prompt ([stall](#stall)). |

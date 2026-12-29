@@ -53,6 +53,7 @@ pub(crate) enum StateArg {
 #[derive(Debug, Serialize)]
 struct Entry {
     id: String,
+    short_id: Option<String>,
     name: Option<String>,
     tags: BTreeSet<String>,
     argv: Vec<String>,
@@ -174,6 +175,7 @@ fn entry(dir: &JobDir, now: u64) -> Result<Entry, Failure> {
         _ => None,
     };
     Ok(Entry {
+        short_id: meta.short_id().map(Into::into),
         id: meta.id,
         name: meta.name,
         tags: meta.tags,
@@ -201,7 +203,7 @@ fn print_table(out: &mut impl Write, reply: &Reply, now: u64) -> io::Result<()> 
     if reply.jobs.is_empty() {
         return writeln!(io::stderr(), "no jobs");
     }
-    let rows: Vec<[String; 7]> = reply
+    let rows: Vec<[String; 8]> = reply
         .jobs
         .iter()
         .map(|job| {
@@ -216,6 +218,7 @@ fn print_table(out: &mut impl Write, reply: &Reply, now: u64) -> io::Result<()> 
             let age = now.saturating_sub(job.created_unix_ms) as f64 / 1000.0;
             [
                 job.id.clone(),
+                job.short_id.clone().unwrap_or_default(),
                 state.to_owned(),
                 result,
                 format!("{} ago", format_duration(age)),
@@ -225,7 +228,9 @@ fn print_table(out: &mut impl Write, reply: &Reply, now: u64) -> io::Result<()> 
             ]
         })
         .collect();
-    let header = ["ID", "STATE", "EXIT", "STARTED", "TIME", "SIZE", "COMMAND"];
+    let header = [
+        "ID", "SHORT", "STATE", "EXIT", "STARTED", "TIME", "SIZE", "COMMAND",
+    ];
     let mut widths = header.map(str::len);
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {

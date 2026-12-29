@@ -34,6 +34,9 @@ A name is 1 to 64 ASCII letters, digits, `_`, `.` or `-`, starting with a letter
 anything else fails with `invalid_name`. The id is also the directory name. Creating the
 directory is what claims an id, so two jobs started at once never share one.
 
+Every job also has a **short id**, 8 random characters as above; for a job without a name it is the same as the id. It is
+only in `meta.json`.
+
 Entries of `<state>/jobs/` whose name starts with `.` are not jobs: `ow gc` renames a job to
 `.removing-<id>` before deleting it, and deletes such leftovers on its next run. Readers skip
 them.
@@ -60,17 +63,19 @@ ignored: adding a field doesn't change `"v"`.
 ### `meta.json`
 
 ```json
-{"v":1,"id":"build-1","name":"build","tags":["session-42"],"argv":["cargo","build"],"cwd":"/home/me/project","env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
+{"v":1,"id":"build-1","short_id":"3f9a2c1b","name":"build","tags":["session-42"],"argv":["cargo","build"],"cwd":"/home/me/project","started_from":null,"env":{"CARGO_TERM_COLOR":"never"},"io":"hybrid","segment_size":67108864,"max_log":1073741824,"created_unix_ms":1766340000000,"reap_after_ms":null,"color_env":"default"}
 ```
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `v` | integer | schema version, `1` |
 | `id` | string | the job id |
+| `short_id` | string | the [short id](#job-ids); absent in jobs from before v0.6.0: then it is the id if the job has no name, and otherwise there is none |
 | `name` | string or null | the name the job was started with |
 | `tags` | array of strings | the tags the job was started with, sorted; absent in jobs from before tags, meaning none |
 | `argv` | array of strings | the command and its arguments, run without a shell |
 | `cwd` | string | absolute working directory of the command |
+| `started_from` | string or null | the directory `ow run` was called in, if it was given another one with `--cwd`; null or absent otherwise |
 | `env` | object of strings | variables set on top of the environment the supervisor inherited |
 | `io` | string | how the command's streams should be connected: `hybrid` (stdin `/dev/null`, stdout on a terminal, stderr on a pipe), `pty` (all three on one controlling terminal) or `pipes` (stdin `/dev/null`, stdout and stderr on separate pipes) |
 | `segment_size` | integer | log segment size in bytes |
