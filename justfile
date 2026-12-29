@@ -41,7 +41,8 @@ actions:
 # Validate the Renovate configuration (version kept in step with CI by Renovate)
 renovate_version := "45.44.0"
 renovate:
-    npx --yes --package renovate@{{ renovate_version }} -- renovate-config-validator --strict .github/renovate.json5
+    npx --yes --before "$(node -p 'new Date(Date.now() - 2 * 86400000).toISOString()')" \
+        --package renovate@{{ renovate_version }} -- renovate-config-validator --strict .github/renovate.json5
 # Check a PR title or commit subject, e.g. just commit-title "feat(cli): add wait"
 [positional-arguments]
 commit-title TITLE:
