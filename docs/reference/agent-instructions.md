@@ -4,8 +4,8 @@ A block of instructions that teaches a coding agent to use outwait for long comm
 into the agent's instructions file (`AGENTS.md`, `CLAUDE.md`) or system prompt. The
 [how-to guides](../how-to/README.md#using-outwait) say where, per harness, and what to adjust.
 
-It assumes the `ow` binary is on the agent's `PATH`. Keep the timeout in step 3 under the
-harness's limit for one command, if it has one.
+It assumes the `ow` binary is on the agent's `PATH`. If the harness stops a command after some time, set
+`OUTWAIT_SHELL_TIMEOUT` to that limit in the agent's environment, for example `2m`: waits then end before it.
 
 ````markdown
 ## Long-running commands
@@ -19,7 +19,7 @@ nothing is lost if a tool call times out.
    job.
 2. For a server or watcher, start and wait until it is ready in one step:
    `ow run --name server --until 'Listening on' --fail-on '^(error|panic)' -- COMMAND`.
-3. Wait: `ow wait NAME --json --timeout 9m`. It returns when the command exits and prints JSON
+3. Wait: `ow wait NAME --json`. It returns when the command exits and prints JSON
    with `exit_code`, `elapsed_s`, the last lines of output (`tail`) and `warnings`; if the command
    failed, also the lines that look like errors (`errors`). Read these before anything else. Its exit
    code is the command's own. Add `--until REGEX` or `--fail-on REGEX` to stop at a line, and
@@ -42,9 +42,9 @@ nothing is lost if a tool call times out.
 - **`ow run` instead of `&` or `nohup`:** the job survives the tool call, its output is recorded
   with timestamps, and `kill` reaches everything it started.
 - **`--json`:** the reply is one object, so the agent reads fields instead of parsing prose.
-- **`--timeout`:** a `wait` that returns before the harness kills the tool call hands back a
-  report; a killed tool call hands back nothing. The default is 9 minutes; see
-  [Timeout](cli.md#timeout).
+- **No `--timeout`:** a `wait` that returns before the harness kills the tool call hands back a
+  report; a killed tool call hands back nothing. The default is 9 minutes, or what fits
+  `OUTWAIT_SHELL_TIMEOUT`; see [Timeout](cli.md#timeout).
 - **Bounded reads:** a full log can be megabytes; `--tail` and `--max-bytes` keep the context
   small, and the [normalized view](cli.md#normalized-view) already removes progress-bar redraws
   and escape codes.

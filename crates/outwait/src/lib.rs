@@ -8,6 +8,7 @@ mod display;
 mod mcp;
 mod report;
 mod shell;
+mod shell_timeout;
 mod suggest;
 mod units;
 

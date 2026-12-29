@@ -15,8 +15,8 @@ Codex reads `AGENTS.md` files: one in the repository for a project, and one in `
 all of them. Copy the block from [agent instructions](../reference/agent-instructions.md) into
 either.
 
-Codex gives each shell command a time limit. Set step 3's `--timeout` comfortably below it, so
-`ow wait` returns a report before the command is cut off, and Codex calls it again for a longer
+Codex gives each shell command a time limit. Set `OUTWAIT_SHELL_TIMEOUT` to it in the environment of Codex's shell, so
+that `ow wait` returns a report before the command is cut off, and Codex calls it again for a longer
 job.
 
 ## 3. Keep the state directory inside the sandbox

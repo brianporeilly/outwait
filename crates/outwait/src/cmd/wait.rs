@@ -2,6 +2,8 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::Duration;
 
 use clap::Args;
@@ -13,11 +15,15 @@ use regex::Regex;
 use crate::Failure;
 use crate::display::ColorChoice;
 use crate::report::{Report, TailLimit};
+use crate::shell_timeout;
 use crate::units::{parse_duration, parse_size};
 
-/// How long `wait` waits without `--timeout`: under the 10-minute limit that agent harnesses
+/// How long `wait` waits without `--timeout` or a known limit of the shell: under the 10-minute limit that agent harnesses
 /// commonly put on a tool call, so a waiting agent gets control back and can call `wait` again.
 const DEFAULT_TIMEOUT: Duration = Duration::from_mins(9);
+
+/// After this long, a waiting `run` says which job it waits on.
+const ANNOUNCE_AFTER: Duration = Duration::from_secs(10);
 
 /// A `--timeout` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,8 +82,8 @@ pub(crate) struct WaitOptions {
     /// Stop waiting when the job has written nothing for this long (exits with 124).
     #[arg(long, value_name = "DURATION", value_parser = parse_duration)]
     pub(crate) stall: Option<Duration>,
-    /// Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and
-    /// leaves the job running.
+    /// Stop waiting after this long, or `none` for no limit [default: shortly before
+    /// `OUTWAIT_SHELL_TIMEOUT`, or 9m]. Exits with 124 and leaves the job running.
     #[arg(long, value_name = "DURATION|none", value_parser = parse_timeout)]
     timeout: Option<Timeout>,
     /// How many of the last lines of output to include, or `all` [default: 10].
@@ -112,27 +118,29 @@ impl WaitOptions {
         .find_map(|(given, option)| given.then_some(option))
     }
 
-    fn conditions(&self, since: u64) -> Conditions {
+    pub(crate) fn conditions(&self, since: u64) -> Result<Conditions, Failure> {
         let timeout = match self.timeout {
             Some(Timeout::Never) => None,
             Some(Timeout::After(timeout)) => Some(timeout),
-            None => Some(DEFAULT_TIMEOUT),
+            None => shell_timeout::from_env()?
+                .map_or(Some(DEFAULT_TIMEOUT), shell_timeout::longest_wait),
         };
-        Conditions {
+        Ok(Conditions {
             until: self.until.clone(),
             fail_on: self.fail_on.clone(),
             stall: self.stall,
             timeout,
             since,
             cancel: None,
-        }
+        })
     }
 }
 
 /// Wait until a job's command exits, or a condition holds, then report.
 ///
 /// Ends at the first of: a line matching `--fail-on`, a line matching `--until`, the command's
-/// exit, `--stall` without output, and `--timeout` (9 minutes unless set; `none`: no limit).
+/// exit, `--stall` without output, and `--timeout` (`none`: no limit). Without `--timeout`,
+/// waits until shortly before the limit in `OUTWAIT_SHELL_TIMEOUT`, or 9 minutes.
 /// Lines are matched as `read` shows them, without color, from `--since` on. Exits with the
 /// command's exit code (128+N if signal N ended it, 127 if it couldn't start), 0 for `--until`,
 /// 1 for `--fail-on`, 124 for a stall or timeout and 125 if outwait failed.
@@ -166,7 +174,8 @@ pub(crate) struct WaitArgs {
 pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
     let options = &args.options;
     if let Some(id) = &args.id {
-        return wait_and_report(&super::find(id)?, options, args.since, args.json);
+        let conditions = options.conditions(args.since)?;
+        return wait_and_report(&super::find(id)?, options, &conditions, args.json, false);
     }
     if args.file.is_none() && options.has_condition() {
         return Err(Failure::invalid_arguments(
@@ -180,7 +189,7 @@ pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
     super::wait_outside::wait(
         args.pid.clone(),
         args.file.clone(),
-        &options.conditions(args.since),
+        &options.conditions(args.since)?,
         tail,
         args.json,
     )
@@ -198,25 +207,48 @@ pub(crate) fn wait_report(
     Ok((outcome, report))
 }
 
-/// Waits on the job, then prints the report.
+/// Runs `wait`, and if it takes a while, first says on stderr which job it waits on. If the harness
+/// kills this process, that is all that the agent gets to see.
+fn announcing<T>(id: &str, timeout: Option<Duration>, wait: impl FnOnce() -> T) -> T {
+    let after = timeout.map_or(ANNOUNCE_AFTER, |timeout| ANNOUNCE_AFTER.min(timeout / 2));
+    let (done, is_done) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            if is_done.recv_timeout(after) == Err(RecvTimeoutError::Timeout) {
+                // Nothing to do if stderr is gone; the wait goes on.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "note: running as {id}; if this call is cut off, `ow wait {id}` waits for it"
+                );
+            }
+        });
+        let result = wait();
+        drop(done);
+        result
+    })
+}
+
+/// Waits on the job, then prints the report. `announce` is for a caller that hasn't seen its id.
 pub(crate) fn wait_and_report(
     dir: &JobDir,
     options: &WaitOptions,
-    since: u64,
+    conditions: &Conditions,
     json: bool,
+    announce: bool,
 ) -> Result<u8, Failure> {
-    let conditions = options.conditions(since);
     let lines = options.tail.unwrap_or(DEFAULT_TAIL);
-    let (outcome, report) = wait_report(
-        dir,
-        &conditions,
-        TailLimit {
-            lines,
-            max_bytes: options.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
-            json,
-            errors: error_lines(options.errors, lines),
-        },
-    )?;
+    let tail = TailLimit {
+        lines,
+        max_bytes: options.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
+        json,
+        errors: error_lines(options.errors, lines),
+    };
+    let wait = || wait_report(dir, conditions, tail);
+    let (outcome, report) = if announce {
+        announcing(&dir.meta()?.id, conditions.timeout, wait)
+    } else {
+        wait()
+    }?;
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
     if json {
         report.print_json(&mut out)?;
@@ -225,16 +257,13 @@ pub(crate) fn wait_and_report(
     report.print_human(&mut out, &mut err, ColorChoice::Auto.resolve(false))?;
     let id = &report.id;
     match outcome.fired {
-        Fired::Timeout | Fired::Stall => {
-            let default = if outcome.fired == Fired::Timeout && options.timeout.is_none() {
-                " (the default; `--timeout none` waits until it exits)"
-            } else {
-                ""
-            };
-            writeln!(
-                err,
-                "note: {id} is still running; `ow wait {id}` waits again{default}"
-            )?;
+        Fired::Timeout => {
+            if options.timeout.is_none() && conditions.timeout == Some(DEFAULT_TIMEOUT) {
+                writeln!(
+                    err,
+                    "note: 9 minutes is the default; `--timeout none` waits until it exits"
+                )?;
+            }
         }
         Fired::Match | Fired::FailMatch => {
             if let Some(line) = &outcome.matched {

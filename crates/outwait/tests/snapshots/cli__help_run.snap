@@ -22,10 +22,10 @@ Options:
       --until <REGEX>            Stop waiting when a line of output matches this regular expression (exits with 0)
       --fail-on <REGEX>          Stop waiting when a line of output matches this regular expression, as a failure (exits with 1). Checked before `--until`
       --stall <DURATION>         Stop waiting when the job has written nothing for this long (exits with 124)
-      --timeout <DURATION|none>  Stop waiting after this long, or `none` for no limit [default: 9m]. Exits with 124 and leaves the job running
+      --timeout <DURATION|none>  Stop waiting after this long, or `none` for no limit [default: shortly before `OUTWAIT_SHELL_TIMEOUT`, or 9m]. Exits with 124 and leaves the job running
       --tail <N|all>             How many of the last lines of output to include, or `all` [default: 10]
       --errors <N>               If the command failed, also include the first lines before those that look like errors: at most N with the lines around them; 0 for none [default: 30, or 0 with `--tail 0`]. If no line does, the last lines of stderr
       --max-bytes <SIZE>         Include at most about this much output, leaving out the oldest lines; 0 for no limit [default: 16K]
-      --quiet                    Leave out the hint on stderr, so that only the job id is printed
+      --quiet                    Leave out the hint on stderr, so that only the job id is printed. With `--wait`, don't say which job runs while waiting
       --json                     Print one JSON object
   -h, --help                     Print help

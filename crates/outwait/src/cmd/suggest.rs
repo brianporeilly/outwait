@@ -1,6 +1,5 @@
 //! `outwait suggest`.
 
-use std::env;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
@@ -10,11 +9,10 @@ use serde::{Deserialize, Serialize};
 use super::wait::{Timeout, parse_timeout};
 use crate::Failure;
 use crate::exit;
+use crate::shell_timeout;
 use crate::suggest::{Mode, Suggestion, suggest, suggest_line};
 
-/// Says how long the harness lets a shell line run, when `--shell-timeout` doesn't.
-const SHELL_TIMEOUT_ENV: &str = "OUTWAIT_SHELL_TIMEOUT";
-
+/// Without `--shell-timeout` or the environment variable.
 const DEFAULT_SHELL_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// Say whether a shell line should use `ow` instead, why, and how.
@@ -74,16 +72,11 @@ fn mode(background: bool, shell_timeout: Option<Timeout>) -> Result<Mode, Failur
     if background {
         return Ok(Mode::Background);
     }
-    let shell_timeout = match (shell_timeout, env::var(SHELL_TIMEOUT_ENV)) {
-        (Some(timeout), _) => timeout,
-        (None, Ok(text)) if !text.is_empty() => parse_timeout(&text)
-            .map_err(|error| Failure::invalid_arguments(format!("{SHELL_TIMEOUT_ENV}: {error}")))?,
-        _ => Timeout::After(DEFAULT_SHELL_TIMEOUT),
+    let shell_timeout = match shell_timeout {
+        Some(timeout) => timeout,
+        None => shell_timeout::from_env()?.unwrap_or(Timeout::After(DEFAULT_SHELL_TIMEOUT)),
     };
-    Ok(Mode::within(match shell_timeout {
-        Timeout::After(limit) => Some(limit),
-        Timeout::Never => None,
-    }))
+    Ok(Mode::within(shell_timeout))
 }
 
 pub(crate) fn run(args: SuggestArgs) -> Result<u8, Failure> {
