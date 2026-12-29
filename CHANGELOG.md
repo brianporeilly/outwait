@@ -6,16 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+A wait that is cut short no longer leaves you without a trace of the job.
+
+### Added
+
+- **A hint when a wait ends before the job does,** after a timeout or stall: how to wait again, read more output or stop
+  the job. On stderr, or as `hint` in JSON and `ow mcp`.
+- **Ctrl-C says that the job goes on.** As before, it stops only the wait of `ow wait` or `ow run --wait`; now a note names
+  the commands to wait again, follow the output or stop the job. `SIGTERM` does the same.
+- An `ow run` that waits for more than 10 seconds says on stderr which job it waits on, so that the job can be found if the
+  call is cut off. `--quiet` and `--json` leave that out.
+
 ### Changed
 
-- **Waits end before the shell does:** without `--timeout`, `ow wait` and `ow run` now stop waiting shortly before the
-  limit in `OUTWAIT_SHELL_TIMEOUT`, if it is set. The command of a job no longer inherits that variable.
-- After a timeout or stall, a hint says how to wait again, read more output or stop the job: on stderr, or as `hint` in
-  JSON and `ow mcp`.
-- An `ow run` that waits for more than 10 seconds says on stderr which job it waits on, so that an agent can find it if
-  the call is cut off. `--quiet` and `--json` leave that out.
-- Ctrl-C (or `SIGTERM`) during `ow wait` or `ow run --wait` still stops only the wait, and now says so: the job goes on, and
-  a note names the commands to wait again, follow its output or stop it.
+- **Waits end before the shell does.** Without `--timeout`, `ow wait` and `ow run` stop waiting shortly before the limit in
+  `OUTWAIT_SHELL_TIMEOUT`, if it is set: after 100 seconds for `2m`. Otherwise it is still 9 minutes.
+- The command of a job no longer inherits `OUTWAIT_SHELL_TIMEOUT`, because nothing limits the job.
 
 ## [0.4.0] - 2026-12-29
 
