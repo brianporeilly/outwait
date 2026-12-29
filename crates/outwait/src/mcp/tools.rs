@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use crate::Failure;
 use crate::cmd::ls::{Filter, StateArg};
 use crate::cmd::read::{GrepReply, StreamArg};
-use crate::cmd::wait::{DEFAULT_MAX_BYTES, DEFAULT_TAIL, wait_report};
+use crate::cmd::wait::{DEFAULT_MAX_BYTES, DEFAULT_TAIL, error_lines, wait_report};
 use crate::cmd::{find, kill, ls, read, run};
 use crate::display::Render;
 use crate::report::{Report, TailLimit, now_unix_ms};
@@ -136,6 +136,7 @@ struct RunInput {
     stall_s: Option<f64>,
     timeout_s: Option<f64>,
     tail: Option<usize>,
+    errors: Option<usize>,
     max_bytes: Option<usize>,
 }
 
@@ -166,6 +167,7 @@ fn run(input: RunInput, timeout: Duration, cancel: &Arc<AtomicBool>) -> Result<V
         stall_s: input.stall_s,
         timeout_s: input.timeout_s,
         tail: input.tail,
+        errors: input.errors,
         max_bytes: input.max_bytes,
         ..WaitInput::default()
     };
@@ -175,10 +177,11 @@ fn run(input: RunInput, timeout: Duration, cancel: &Arc<AtomicBool>) -> Result<V
         || wait_options.stall_s.is_some();
     let needs_wait = wait_options.timeout_s.is_some()
         || wait_options.tail.is_some()
+        || wait_options.errors.is_some()
         || wait_options.max_bytes.is_some();
     if needs_wait && !waits {
         return Err(Failure::invalid_arguments(
-            "`timeout_s`, `tail` and `max_bytes` need `wait`, `until`, `fail_on` or `stall_s`",
+            "`timeout_s`, `tail`, `errors` and `max_bytes` need `wait`, `until`, `fail_on` or `stall_s`",
         ));
     }
     // Before the job starts, so a mistake in them doesn't leave one running.
@@ -215,13 +218,16 @@ struct WaitInput {
     #[serde(default)]
     since: u64,
     tail: Option<usize>,
+    errors: Option<usize>,
     max_bytes: Option<usize>,
 }
 
 impl WaitInput {
     fn tail_limit(&self) -> TailLimit {
+        let lines = self.tail.unwrap_or(DEFAULT_TAIL);
         TailLimit {
-            lines: self.tail.unwrap_or(DEFAULT_TAIL),
+            lines,
+            errors: error_lines(self.errors, lines),
             max_bytes: self.max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
             json: true,
         }
@@ -255,7 +261,8 @@ fn wait(input: &WaitInput, timeout: Duration, cancel: &Arc<AtomicBool>) -> Resul
 }
 
 fn wait_on(dir: &JobDir, conditions: &Conditions, tail: TailLimit) -> Result<Value, Failure> {
-    let (_, report) = wait_report(dir, conditions, tail)?;
+    let (_, mut report) = wait_report(dir, conditions, tail)?;
+    report.hint_for_tools();
     reply(&report)
 }
 
@@ -407,6 +414,7 @@ fn wait_properties(timeout: Duration) -> Map<String, Value> {
         "stall_s": duration("Return when the job has written nothing for this many seconds (`fired`: `stall`)."),
         "timeout_s": duration(&format!("Return after this many seconds, leaving the job running (`fired`: `timeout`). Default {}. Keep it below your client's limit for a tool call.", timeout.as_secs_f64())),
         "tail": count("How many of the last lines of output to include. Default 10. Use a large number for all output that fits `max_bytes`."),
+        "errors": count("If the command failed, also include the first lines before `tail` that look like errors, at most this many with the lines around them (`errors`); if none does, the last lines of stderr. Default 30; 0 for none."),
         "max_bytes": count("Include at most about this much output, leaving out the oldest lines (`tail_truncated`). Default 16384; 0 for no limit."),
     });
     match properties {
@@ -467,7 +475,7 @@ impl Tool {
                     ("since".to_owned(), count("Match output from this cursor on, for example `match.cursor` of an earlier reply. Default 0, the start.")),
                 ]);
                 (
-                    "Wait until a job's command exits, or a condition holds, and report. `fired` says why it returned; `exit_code`, `elapsed_s`, `tail` (the last lines) and `warnings` say how the job is doing. On `timeout` or `stall` the job is still running: call `wait` again, or `kill`. After a stall, `likely_prompt` means it waits for input, which it can't get.",
+                    "Wait until a job's command exits, or a condition holds, and report. `fired` says why it returned; `exit_code`, `elapsed_s`, `errors` (if it failed: lines that look like errors), `tail` (the last lines) and `warnings` say how the job is doing. On `timeout` or `stall` the job is still running: call `wait` again, or `kill`. After a stall, `likely_prompt` means it waits for input, which it can't get.",
                     Value::Object(properties),
                     &["id"],
                 )

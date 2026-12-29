@@ -958,6 +958,81 @@ fn read_timestamps() {
     assert!(abs.starts_with("[20") && abs.ends_with("Z] a\n"), "{abs}");
 }
 
+/// The cause is often far above the last lines.
+#[test]
+fn a_failed_wait_shows_lines_that_look_like_errors() {
+    let state = State::new();
+    let script = "seq 20; echo 'a.c:3: error: no x'; echo '  int y = x;'; seq 21 99; exit 2";
+    let shown = "\
+--- lines that look like errors ---
+20
+a.c:3: error: no x
+  int y = x;
+21
+22
+--- last 2 lines ---
+98
+99
+";
+    let run = |options: &[&str], script: &str| {
+        let mut ow = state.ow();
+        ow.args(["run", "--name", "a", "--wait", "--tail", "2"])
+            .args(options)
+            .args(["--", "sh", "-c", script])
+            .output()
+            .unwrap()
+    };
+    let output = run(&[], script);
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.starts_with(shown), "{out}");
+    let err = String::from_utf8(output.stderr).unwrap();
+    let hint = "note: all output is kept, 101 lines; no need to run it again to see more: `ow read a-1 --grep";
+    assert!(err.contains(hint), "{err}");
+
+    let json = |options: &[&str], script: &str| -> Value {
+        let output = run(&[options, &["--json"]].concat(), script);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let report = json(&[], script);
+    assert_eq!(report["errors"][1]["text"], "a.c:3: error: no x");
+    assert_eq!(report["errors_truncated"], false);
+    let report = json(&["--errors", "1"], script);
+    assert_eq!(report["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(report["errors"][0]["text"], "a.c:3: error: no x");
+    // The tail keeps its half of the limit.
+    let long = format!("echo error: {}; seq 9; exit 1", "x".repeat(900));
+    let report = json(&["--max-bytes", "500"], &long);
+    assert_eq!(report["errors"], serde_json::json!([]));
+    assert_eq!(report["errors_truncated"], true);
+    assert_eq!(report["tail"][1]["text"], "9");
+
+    // Nothing to add: it worked, wasn't wanted, or is in the last lines.
+    let success = script.replace("exit 2", "exit 0");
+    for (options, script) in [
+        (&[][..], success.as_str()),
+        (&["--errors", "0"], script),
+        (&["--tail", "0"], script),
+        (&["--tail", "all"], script),
+    ] {
+        let report = json(options, script);
+        assert_eq!(
+            report["errors"],
+            serde_json::json!([]),
+            "{options:?} {script}"
+        );
+    }
+    let report = json(&[], "echo 'bad magic number' >&2; seq 9; exit 1");
+    assert_eq!(report["errors"][0]["text"], "bad magic number");
+    let hint = report["hint"].as_str().unwrap();
+    assert!(hint.contains("10 lines (9 stdout, 1 stderr)"), "{hint}");
+    assert!(hint.contains("--stream err --tail 50"), "{hint}");
+    // Nothing was left out, or nothing went wrong.
+    for script in ["echo a; exit 1", "seq 9"] {
+        assert!(json(&[], script).get("hint").is_none(), "{script}");
+    }
+}
+
 #[test]
 fn wait_tail_is_normalized() {
     let state = State::new();
@@ -1726,7 +1801,7 @@ fn suggest_reports_and_exits_with_1() {
     state.ow().arg("suggest").assert().code(125);
 }
 
-/// The line runs in place of the original: the same output, and the exit code of the build.
+/// The line runs in place of the original: the same output, a hint if it failed, and the exit code of the build.
 #[test]
 fn suggest_has_a_line_to_run() {
     let state = State::new();
@@ -1744,7 +1819,11 @@ fn suggest_has_a_line_to_run() {
         .output()
         .unwrap();
     assert_eq!(stdout(&output), "1\n2\n3\n");
-    assert_eq!(stderr(&output), "oops\n");
+    // Its stderr, after a hint on how to read what `head` left out.
+    let err = stderr(&output);
+    let (hint, rest) = err.split_once('\n').unwrap();
+    assert!(hint.starts_with("note: all output is kept"), "{err}");
+    assert_eq!(rest, "oops\n");
 
     let (reply, _) = state.json(&["suggest", "if make | grep x; then echo; fi"]);
     assert_eq!(reply.get("line"), None);

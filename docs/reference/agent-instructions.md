@@ -20,7 +20,8 @@ nothing is lost if a tool call times out.
 2. For a server or watcher, start and wait until it is ready in one step:
    `ow run --name server --until 'Listening on' --fail-on '^(error|panic)' -- COMMAND`.
 3. Wait: `ow wait NAME --json --timeout 9m`. It returns when the command exits and prints JSON
-   with `exit_code`, `elapsed_s`, the last lines of output (`tail`) and `warnings`. Its exit
+   with `exit_code`, `elapsed_s`, the last lines of output (`tail`) and `warnings`; if the command
+   failed, also the lines that look like errors (`errors`). Read these before anything else. Its exit
    code is the command's own. Add `--until REGEX` or `--fail-on REGEX` to stop at a line, and
    `--stall 2m` to stop if the output goes quiet (`likely_prompt: true` means it is waiting for
    input; it will not get any, so stop it and rerun it non-interactively).

@@ -30,3 +30,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0022](0022-suggest-writes-the-line-to-run.md) | `ow suggest` writes the line to run instead | Accepted |
 | [0023](0023-waiting-in-the-background-is-fine.md) | Waiting in the background is fine | Accepted |
 | [0024](0024-refuse-loops-that-never-end.md) | The hook refuses loops that never end | Accepted |
+| [0025](0025-show-likely-errors-first.md) | A failed wait shows likely errors first | Accepted |

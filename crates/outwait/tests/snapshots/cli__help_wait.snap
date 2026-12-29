@@ -36,6 +36,9 @@ Options:
       --tail <N|all>
           How many of the last lines of output to include, or `all` [default: 10]
 
+      --errors <N>
+          If the command failed, also include the first lines before those that look like errors: at most N with the lines around them; 0 for none [default: 30, or 0 with `--tail 0`]. If no line does, the last lines of stderr
+
       --max-bytes <SIZE>
           Include at most about this much output, leaving out the oldest lines; 0 for no limit [default: 16K]
 

@@ -19,6 +19,7 @@
 /// ```
 pub const SCHEMA_VERSION: u32 = 1;
 
+pub mod errors;
 pub mod job;
 pub mod log;
 pub mod normalize;
