@@ -4,4 +4,5 @@
 
 pub(crate) mod follow;
 pub(crate) mod pty;
+pub(crate) mod signals;
 pub(crate) mod wait;

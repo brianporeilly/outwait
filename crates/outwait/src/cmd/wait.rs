@@ -1,13 +1,14 @@
 //! `outwait wait`.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
 use clap::Args;
-use outwait_core::job::JobDir;
+use outwait_core::interrupt;
+use outwait_core::job::{JobDir, JobState};
 use outwait_core::view::Tail;
 use outwait_core::wait::{self, Conditions, Fired, Outcome};
 use regex::Regex;
@@ -175,7 +176,9 @@ pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
     let options = &args.options;
     if let Some(id) = &args.id {
         let conditions = options.conditions(args.since)?;
-        return wait_and_report(&super::find(id)?, options, &conditions, args.json, false);
+        let dir = super::find(id)?;
+        hint_if_interrupted(&dir)?;
+        return wait_and_report(&dir, options, &conditions, args.json, false);
     }
     if args.file.is_none() && options.has_condition() {
         return Err(Failure::invalid_arguments(
@@ -205,6 +208,27 @@ pub(crate) fn wait_report(
     let mut report = Report::build(dir, Some(outcome.fired), Some(tail))?;
     report.set_wait(&outcome, conditions.timeout, conditions.stall);
     Ok((outcome, report))
+}
+
+/// If this process is interrupted, says on stderr that the job goes on, and how to get back to it.
+/// Many people expect Ctrl-C to stop the command.
+pub(crate) fn hint_if_interrupted(dir: &JobDir) -> Result<(), Failure> {
+    let (id, dir) = (dir.meta()?.id, dir.clone());
+    interrupt::before_exit(move || {
+        if !matches!(dir.state(), Ok(JobState::Running)) {
+            return;
+        }
+        let mut err = std::io::stderr();
+        // The terminal shows `^C` at the start of the line.
+        let line = if err.is_terminal() { "\n" } else { "" };
+        // Nothing to do if stderr is gone.
+        let _ = writeln!(
+            err,
+            "{line}note: only the wait was stopped, {id} is still running; `ow wait {id}` waits again, \
+             `ow watch {id}` follows its output, `ow kill {id}` stops it"
+        );
+    })?;
+    Ok(())
 }
 
 /// Runs `wait`, and if it takes a while, first says on stderr which job it waits on. If the harness

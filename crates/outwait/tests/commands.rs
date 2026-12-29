@@ -1,6 +1,8 @@
 //! End to end through the CLI: `run`, `wait`, `status`, `read`, `kill`, their JSON and exit
 //! codes ([CLI reference](../../../docs/reference/cli.md)).
 
+use std::io::{BufRead, Read};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -419,6 +421,59 @@ fn waits_know_the_shell_timeout() {
     assert_eq!(output.status.code(), Some(125));
     assert!(stderr(&output).contains("OUTWAIT_SHELL_TIMEOUT: invalid duration `soon`"));
     state.ow().args(["status", "b"]).assert().code(125);
+}
+
+/// Starts `ow run --wait` from a shell script, and sends it `signal` while it waits. Returns how it
+/// ended, and what it printed on stderr after that.
+fn interrupt(
+    state: &State,
+    name: &str,
+    script: &str,
+    signal: rustix::process::Signal,
+) -> (std::process::ExitStatus, String) {
+    let mut ow = std::process::Command::new("sh")
+        .args(["-c", script, "sh", env!("CARGO_BIN_EXE_ow")])
+        .args(["run", "--name", name, "--wait", "--timeout", "3s", "--"])
+        .arg(outwait_testbin::path())
+        .arg("sleep:60000")
+        .env("OUTWAIT_DIR", state.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("works");
+    let mut err = std::io::BufReader::new(ow.stderr.take().expect("works"));
+    // It waits once it has said which job it waits on.
+    let mut line = String::new();
+    err.read_line(&mut line).expect("works");
+    assert!(line.contains("running as"), "{line}");
+    rustix::process::kill_process(rustix::process::Pid::from_child(&ow), signal).expect("works");
+    let mut rest = String::new();
+    err.read_to_string(&mut rest).expect("works");
+    (ow.wait().expect("works"), rest)
+}
+
+/// Ctrl-C stops the wait, not the job.
+#[test]
+fn an_interrupted_wait_says_how_to_go_on() {
+    use rustix::process::Signal;
+    let state = State::new();
+    for (name, signal) in [("a", Signal::INT), ("b", Signal::TERM)] {
+        let (status, err) = interrupt(&state, name, r#"exec "$@""#, signal);
+        assert_eq!(status.signal(), Some(signal.as_raw()), "{err}");
+        let start = format!("note: only the wait was stopped, {name}-1 is still running;");
+        assert!(err.starts_with(&start), "{err}");
+        assert!(err.contains(&format!("`ow wait {name}-1`")), "{err}");
+        assert_eq!(state.json(&["status", name]).0["state"], "running");
+    }
+}
+
+/// A shell without job control starts `ow wait &` so that it ignores Ctrl-C.
+#[test]
+fn an_ignored_interrupt_stays_ignored() {
+    let state = State::new();
+    let script = r#"trap "" INT; exec "$@""#;
+    let (status, err) = interrupt(&state, "a", script, rustix::process::Signal::INT);
+    assert_eq!(status.code(), Some(124), "{err}");
 }
 
 /// Killing `ow` leaves the agent with what it printed so far.
