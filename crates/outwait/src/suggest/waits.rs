@@ -36,6 +36,19 @@ pub(super) fn translate(items: &[Item]) -> Option<Wait> {
     let (Item::Loop(kind, _), items) = items.split_first()? else {
         return None;
     };
+    let (condition, body) = parts(items)?;
+    let mut ends = match kind {
+        Loop::For => Vec::new(),
+        _ if is_always(condition) => Vec::new(),
+        Loop::While => condition_ends(condition, &Item::And, false)?,
+        Loop::Until => condition_ends(condition, &Item::Or, true)?,
+    };
+    ends.extend(body_ends(body)?);
+    combine(ends)
+}
+
+/// The condition and the body of a loop, if nothing in them is hard to follow.
+fn parts(items: &[Item]) -> Option<(&[Item], &[Item])> {
     let simple = |item: &Item| match item {
         Item::Loop(..)
         | Item::LoopEnd
@@ -51,17 +64,65 @@ pub(super) fn translate(items: &[Item]) -> Option<Wait> {
     };
     let at = items.iter().position(|item| *item == Item::LoopBody)?;
     let (condition, body) = (&items[..at], &items[at + 1..]);
-    if !condition.iter().chain(body).all(simple) {
+    condition
+        .iter()
+        .chain(body)
+        .all(simple)
+        .then_some((condition, body))
+}
+
+/// The `--pid` of `ow wait` for a loop that can't end, because it goes on as long as `pgrep -f` finds
+/// something, whatever else it checks, and that finds the shell that runs the loop.
+pub(super) fn endless(items: &[Item]) -> Option<String> {
+    let (Item::Loop(kind, _), items) = items.split_first()? else {
+        return None;
+    };
+    let (condition, body) = parts(items)?;
+    // With the other joint, another check can end the loop.
+    let (joint, when) = match kind {
+        Loop::While => (Item::Or, false),
+        Loop::Until => (Item::And, true),
+        Loop::For => return None,
+    };
+    if condition.iter().chain(body).any(leaves) {
         return None;
     }
-    let mut ends = match kind {
-        Loop::For => Vec::new(),
-        _ if is_always(condition) => Vec::new(),
-        Loop::While => condition_ends(condition, &Item::And, false)?,
-        Loop::Until => condition_ends(condition, &Item::Or, true)?,
+    let (checks, joints): (Vec<_>, Vec<_>) = condition
+        .iter()
+        .partition(|item| matches!(item, Item::Pipeline(_)));
+    if joints.len() + 1 != checks.len() || joints.iter().any(|item| **item != joint) {
+        return None;
+    }
+    checks.into_iter().find_map(|item| {
+        let Item::Pipeline(pipeline) = item else {
+            return None;
+        };
+        let [command] = pipeline.as_slice() else {
+            return None;
+        };
+        if !finds_itself(command) {
+            return None;
+        }
+        match end(pipeline, when)? {
+            End::Gone { pids, .. } => Some(format!("--pid {pids}")),
+            _ => None,
+        }
+    })
+}
+
+/// Whether a command is a `pgrep -f` that finds the shell that runs it, if that has the line as an
+/// argument, as from most harnesses. `[a]b` doesn't find itself.
+fn finds_itself(command: &Command) -> bool {
+    let Some(("pgrep", [options @ .., pattern])) = program(command) else {
+        return false;
     };
-    ends.extend(body_ends(body)?);
-    combine(ends)
+    options.iter().any(|word| is_short_flag(&word.text, 'f'))
+        // The whole command line must match.
+        && !options.iter().any(|word| is_short_flag(&word.text, 'x'))
+        && pattern.expansions.is_empty()
+        && !pattern.text.is_empty()
+        && Regex::new(&pattern.text)
+            .is_ok_and(|regex| regex.is_match(&format!("sh -c {} ;", pattern.raw)))
 }
 
 /// Joins what ends the loop, whichever is first, into one command.
@@ -539,6 +600,48 @@ mod tests {
             "while pgrep rustc; do sleep 2; done",
         ] {
             assert!(!wait(line).expect(line).exact, "{line}");
+        }
+    }
+
+    #[test]
+    fn finds_loops_that_cannot_end() {
+        let endless = |line: &str| {
+            let items = parse(line).expect("a line that can be read");
+            let end = items.iter().rposition(|item| *item == Item::LoopEnd);
+            endless(&items[..end.expect("a loop")])
+        };
+        for line in [
+            "while pgrep -f 'make a' >/dev/null || ! ls /x/*/a >/dev/null; do sleep 9; done",
+            "while ! test -s x || pgrep -f 'make a'; do sleep 9; done",
+            "until [ -s x ] && ! pgrep -f 'make a'; do echo .; sleep 9; done",
+            "until ! pgrep -f 'make a' && [ -s x ] && [ -s y ]; do sleep 9; done",
+            "until ! pgrep -af 'make a'; do sleep 9; done",
+        ] {
+            let pids = endless(line);
+            assert_eq!(
+                pids.as_deref(),
+                Some("--pid $(pgrep -f 'make a')"),
+                "{line}"
+            );
+        }
+        for line in [
+            // Something else can end them.
+            "while pgrep -f 'make a' && ! test -s x; do sleep 9; done",
+            "until [ -s x ] || ! pgrep -f 'make a'; do sleep 9; done",
+            "while pgrep -f a || ! test -s x; do [ $i -gt 9 ] && break; sleep 9; done",
+            "for i in 1 2; do pgrep -f a || ls x || break; sleep 9; done",
+            // Not certain to find the shell.
+            "while pgrep -f 'make [a]' || ! test -s x; do sleep 9; done",
+            "while pgrep -f '^make a' || ! test -s x; do sleep 9; done",
+            "while pgrep -f 'make a$' || ! test -s x; do sleep 9; done",
+            "while pgrep -f \"$JOB\" || ! test -s x; do sleep 9; done",
+            "while pgrep -fx 'make a' || ! test -s x; do sleep 9; done",
+            "while pgrep -f a | grep -qv $$ || ! test -s x; do sleep 9; done",
+            "while pgrep make || ! test -s x; do sleep 9; done",
+            // Waits for it to start.
+            "until pgrep -f a && test -s x; do sleep 9; done",
+        ] {
+            assert_eq!(endless(line), None, "{line}");
         }
     }
 

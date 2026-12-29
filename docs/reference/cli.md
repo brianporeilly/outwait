@@ -586,10 +586,11 @@ It is 20 seconds less, or a sixth less for short ones.
 Exits with 0 if there is nothing to suggest, and 1 if there is. `why` and `use` are for people and models to
 read, and may change; `code` is stable. `refuse` says whether a hook should refuse the line: true for
 `filtered_command`, `filtered_wait`, waits for an `ow` job, and loops for which `use` has an `ow wait` that ends
-when the loop would. It is false for other waits, because the command may already run without `ow`, and then
+when the loop would, and loops that never end. It is false for other waits, because the command may already run without `ow`, and then
 there may be nothing else to run
 ([ADR 0019](../explanation/decisions/0019-the-hook-refuses-only-what-can-be-followed.md),
-[ADR 0021](../explanation/decisions/0021-refuse-loops-that-ow-wait-replaces.md)).
+[ADR 0021](../explanation/decisions/0021-refuse-loops-that-ow-wait-replaces.md),
+[ADR 0024](../explanation/decisions/0024-refuse-loops-that-never-end.md)).
 
 | Loop | Suggested | `refuse` |
 | --- | --- | --- |
@@ -598,6 +599,7 @@ there may be nothing else to run
 | `until ! pgrep -f 'make test'; do sleep 5; done` | `ow wait --timeout 100s --pid $(pgrep -f 'make test')` | true |
 | `until [ -s out.json ]; do sleep 5; done` | `ow wait --timeout 100s --file out.json` | true |
 | `until [ -f done ]; do sleep 5; done` | the same, but the file may stay empty | false |
+| `while pgrep -f 'make a' \|\| ! ls out/*.o; do sleep 5; done` | `ow wait --timeout 100s --pid $(pgrep -f 'make a')`, and then to look at the files once; the loop never ends, because `pgrep -f` finds the shell running it | true |
 | `while pgrep rustc; do sleep 5; done` | the same, but new processes may start | false |
 
 The same goes for `while !`, a check before `break` in a `for` or `while true` loop, and a line in a file `||` the end

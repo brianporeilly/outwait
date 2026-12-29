@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
 - `ow suggest --shell-timeout DURATION|none`, or `OUTWAIT_SHELL_TIMEOUT` in the environment, says how long the
   harness lets a shell line run. Suggested waits then last almost that long, instead of always 100 seconds.
 
+### Changed
+
+- `ow suggest` refuses loops that never end because `pgrep -f` finds the shell running them, also when they check
+  something else too, such as `while pgrep -f 'make a' || ! ls out/*.o`.
+
 ## [0.3.0] - 2026-12-24
 
 Helps agents keep a build's exit code and wait without loops, also for things that `ow` didn't start.
