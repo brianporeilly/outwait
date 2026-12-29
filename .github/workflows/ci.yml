@@ -53,7 +53,11 @@ jobs:
       - name: Renovate config
         env:
           RENOVATE_VERSION: 45.44.0 # npm renovate
-        run: npx --yes --package "renovate@$RENOVATE_VERSION" -- renovate-config-validator --strict .github/renovate.json5
+        # Without dependencies from the last two days, which may be only half published.
+        run: |
+          before="$(node -p 'new Date(Date.now() - 2 * 86400000).toISOString()')"
+          npx --yes --before "$before" --package "renovate@$RENOVATE_VERSION" -- \
+            renovate-config-validator --strict .github/renovate.json5
       - name: zizmor
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
