@@ -6,6 +6,7 @@
 //! supervisor ([`crate::supervisor`]) for it; [`JobDir::state`] tells running, finished and lost
 //! jobs apart.
 
+mod find;
 pub(crate) mod fsutil;
 mod ids;
 mod kill;
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+pub use find::{Found, MIN_SHORT_ID_LEN, find, find_in, project_of};
 pub use ids::{MAX_NAME_LEN, validate_name, validate_tag};
 pub use kill::{KillOptions, KillReport, Signal, kill};
 pub use records::{
@@ -133,7 +135,15 @@ pub enum JobError {
         /// Why.
         message: String,
     },
-    /// No job has this id, and no job has this name.
+    /// The start of a short id fits several jobs.
+    #[error("`{start}` is the start of several short ids: {}", matching.join(", "))]
+    Ambiguous {
+        /// The start looked up.
+        start: String,
+        /// The short ids it fits, with the job ids, newest first.
+        matching: Vec<String>,
+    },
+    /// No job has this id or name, or a short id that starts like this.
     #[error("no job `{id}`")]
     NotFound {
         /// The id or name looked up.
@@ -173,6 +183,7 @@ impl JobError {
             Self::Spawn { .. } => "spawn_failed",
             Self::ProcessList { .. } => "process_list_failed",
             Self::NotFound { .. } => "job_not_found",
+            Self::Ambiguous { .. } => "ambiguous_id",
             Self::SupervisorFailed { .. } => "supervisor_failed",
         }
     }
@@ -229,6 +240,9 @@ pub struct JobSpec {
     pub argv: Vec<OsString>,
     /// Working directory; made absolute when the job is created.
     pub cwd: PathBuf,
+    /// The directory the job is started from, if it isn't `cwd`: [`find_in`] finds the job from there
+    /// too.
+    pub started_from: Option<PathBuf>,
     /// Variables to set for the command on top of the inherited environment.
     pub env: Vec<(OsString, OsString)>,
     /// Optional name; the id becomes `<name>-<n>`.
@@ -256,6 +270,7 @@ impl JobSpec {
         Self {
             argv: argv.into_iter().map(Into::into).collect(),
             cwd: cwd.into(),
+            started_from: None,
             env: Vec::new(),
             name: None,
             tags: BTreeSet::new(),
@@ -518,29 +533,6 @@ fn judge(
     }
 }
 
-/// Finds a job by id, or by name: a bare name means that name's latest job (`build` finds
-/// `build-3` if that is the highest-numbered `build-<n>`). An exact id wins over a name.
-///
-/// # Errors
-///
-/// [`JobError::NotFound`], or [`JobError::Io`] reading the jobs directory.
-pub fn find(state_dir: &Path, id_or_name: &str) -> Result<JobDir, JobError> {
-    let not_found = || JobError::NotFound {
-        id: id_or_name.into(),
-    };
-    // Ids and names share one alphabet, which also keeps `..` and `/` out of paths.
-    validate_name(id_or_name).map_err(|_| not_found())?;
-    let jobs = state_dir.join(JOBS_DIR);
-    let exact = jobs.join(id_or_name);
-    if exact.join(files::META).is_file() {
-        return Ok(JobDir::new(exact));
-    }
-    ids::latest(&jobs, id_or_name)?
-        .map(|id| JobDir::new(jobs.join(id)))
-        .filter(|dir| dir.file(files::META).is_file())
-        .ok_or_else(not_found)
-}
-
 /// Creates a job directory under `state_dir` and writes its `meta.json`. Nothing runs yet.
 ///
 /// # Errors
@@ -578,13 +570,24 @@ pub fn create(state_dir: &Path, spec: &JobSpec) -> Result<JobDir, JobError> {
     let jobs = state_dir.join(JOBS_DIR);
     fsutil::create_dir_all(&jobs)?;
     let (id, path) = ids::allocate(&jobs, spec.name.as_deref())?;
+    let short_id = if spec.name.is_some() {
+        ids::random_id()
+    } else {
+        id.clone()
+    };
     let meta = Meta {
         v: JOB_SCHEMA_VERSION,
         id,
+        short_id: Some(short_id),
         name: spec.name.clone(),
         tags: spec.tags.clone(),
         argv,
         cwd,
+        // Only helps to find the job, so it isn't worth failing for.
+        started_from: spec
+            .started_from
+            .as_ref()
+            .and_then(|dir| dir.to_str().map(str::to_owned)),
         env,
         io: spec.io,
         segment_size: spec.log.segment_size,

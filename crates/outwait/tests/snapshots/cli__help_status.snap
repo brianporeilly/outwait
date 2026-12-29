@@ -7,7 +7,7 @@ Report a job's state, exit, sizes and timings, without its output
 Usage: outwait status [OPTIONS] <ID>
 
 Arguments:
-  <ID>  Job id, or a name for that name's latest job
+  <ID>  Job id, the start of a short id, or a name for that name's latest job, in this project first
 
 Options:
       --json  Print one JSON object

@@ -8,7 +8,7 @@ use crate::report::Report;
 /// Report a job's state, exit, sizes and timings, without its output.
 #[derive(Debug, Args)]
 pub(crate) struct StatusArgs {
-    /// Job id, or a name for that name's latest job.
+    /// Job id, the start of a short id, or a name for that name's latest job, in this project first.
     id: String,
     /// Print one JSON object.
     #[arg(long)]
@@ -16,7 +16,7 @@ pub(crate) struct StatusArgs {
 }
 
 pub(crate) fn status(args: &StatusArgs) -> Result<u8, Failure> {
-    let report = Report::build(&super::find(&args.id)?, None, None)?;
+    let report = Report::build(&super::find_from_here(&args.id, args.json)?, None, None)?;
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
     if args.json {
         report.print_json(&mut out)?;

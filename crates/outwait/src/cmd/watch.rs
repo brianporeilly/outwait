@@ -23,7 +23,7 @@ use crate::units::parse_duration;
 /// `--timeout`), then prints how the job ended on stderr and exits like `wait`.
 #[derive(Debug, Args)]
 pub(crate) struct WatchArgs {
-    /// Job id, or a name for that name's latest job.
+    /// Job id, the start of a short id, or a name for that name's latest job, in this project first.
     id: String,
     /// Only lines that match this regular expression (as `read` shows them, without color).
     #[arg(long, value_name = "REGEX")]
@@ -65,7 +65,7 @@ struct LineEvent {
 }
 
 pub(crate) fn watch(args: &WatchArgs) -> Result<u8, Failure> {
-    let dir = super::find(&args.id)?;
+    let dir = super::find_from_here(&args.id, args.json)?;
     let render = Render::new(args.raw, args.color.resolve(args.json), args.max_line);
     let start_unix_ms = dir
         .events()?

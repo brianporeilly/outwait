@@ -12,7 +12,7 @@ Usage: outwait wait [OPTIONS] [ID]
 
 Arguments:
   [ID]
-          Job id, or a name for that name's latest job
+          Job id, the start of a short id, or a name for that name's latest job, in this project first
 
 Options:
       --pid [<PID>...]

@@ -79,6 +79,9 @@ pub struct Meta {
     pub v: u32,
     /// The job id, also the directory name.
     pub id: String,
+    /// Random characters that no other job has: see [`Meta::short_id`].
+    #[serde(default)]
+    pub(crate) short_id: Option<String>,
     /// The `--name` the job was started with, if any.
     pub name: Option<String>,
     /// The tags the job was started with, to find it by.
@@ -88,6 +91,9 @@ pub struct Meta {
     pub argv: Vec<String>,
     /// Absolute working directory of the command.
     pub cwd: String,
+    /// The directory the job was started from, if that wasn't `cwd`.
+    #[serde(default)]
+    pub started_from: Option<String>,
     /// Variables set for the command on top of the inherited environment.
     pub env: BTreeMap<String, String>,
     /// How the command's streams should be connected; [`Event::Started`] says how they are.
@@ -105,6 +111,17 @@ pub struct Meta {
     /// Whether the command's environment asks it for color; [`Meta::env`] wins.
     #[serde(default)]
     pub color_env: ColorEnv,
+}
+
+impl Meta {
+    /// The job's short id: 8 random characters. Unlike a number, it isn't used again after the job
+    /// is removed. `None` for named jobs from before short ids.
+    #[must_use]
+    pub fn short_id(&self) -> Option<&str> {
+        // Unnamed jobs have always had such an id.
+        let unnamed = self.name.is_none().then_some(self.id.as_str());
+        self.short_id.as_deref().or(unnamed)
+    }
 }
 
 /// `exit.json`: how the job ended. Its presence means the job is over.

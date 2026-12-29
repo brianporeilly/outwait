@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Every job has a short id** that isn't used again, such as `3f9a2c1b`, and its start is enough: `ow read 3f9`. `ow ls`
+  shows it, and it is `short_id` in JSON.
+
+### Changed
+
+- **A job name means its newest job in the current project,** and only if there is none, the newest one anywhere, with a note
+  that says where it was started. The project is the closest directory upwards with a `.git`. `ow mcp` still looks everywhere.
+- **`ow kill NAME` no longer stops a job of another project.** It fails with `job_elsewhere` and names the exact id to use.
+
 ## [0.5.0] - 2026-12-29
 
 A wait that is cut short no longer leaves you without a trace of the job.

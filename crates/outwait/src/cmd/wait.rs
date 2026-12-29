@@ -150,7 +150,7 @@ impl WaitOptions {
 /// a line in a file. The exit code of such a process can't be known; prefer `ow run`.
 #[derive(Debug, Args)]
 pub(crate) struct WaitArgs {
-    /// Job id, or a name for that name's latest job.
+    /// Job id, the start of a short id, or a name for that name's latest job, in this project first.
     #[arg(required_unless_present_any = ["pid", "file"], conflicts_with_all = ["pid", "file"])]
     id: Option<String>,
     /// Wait until none of these processes runs, for example `--pid $(pgrep -f 'make test')`. With
@@ -176,7 +176,7 @@ pub(crate) fn wait(args: &WaitArgs) -> Result<u8, Failure> {
     let options = &args.options;
     if let Some(id) = &args.id {
         let conditions = options.conditions(args.since)?;
-        let dir = super::find(id)?;
+        let dir = super::find_from_here(id, args.json)?;
         hint_if_interrupted(&dir)?;
         return wait_and_report(&dir, options, &conditions, args.json, false);
     }

@@ -21,7 +21,7 @@ use crate::units::{format_size, parse_size};
 /// the output as recorded.
 #[derive(Debug, Args)]
 pub(crate) struct ReadArgs {
-    /// Job id, or a name for that name's latest job.
+    /// Job id, the start of a short id, or a name for that name's latest job, in this project first.
     id: String,
     /// Only lines that match this regular expression (as shown without color; `(?i)` at the
     /// start ignores case).
@@ -116,7 +116,7 @@ impl Reply {
 }
 
 pub(crate) fn read(args: &ReadArgs) -> Result<u8, Failure> {
-    let dir = super::find(&args.id)?;
+    let dir = super::find_from_here(&args.id, args.json)?;
     let id = dir.meta()?.id;
     let range = match (args.head, args.tail) {
         (Some(n), _) => Range::Head(n),

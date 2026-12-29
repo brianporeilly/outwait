@@ -120,7 +120,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "type": "string"
         },
         "id": {
-          "description": "Job id, or a name for that name's newest job.",
+          "description": "Job id, the start of its `short_id`, or a name for that name's newest job.",
           "type": "string"
         },
         "max_bytes": {
@@ -184,7 +184,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "type": "integer"
         },
         "id": {
-          "description": "Job id, or a name for that name's newest job.",
+          "description": "Job id, the start of its `short_id`, or a name for that name's newest job.",
           "type": "string"
         },
         "max_bytes": {
@@ -229,7 +229,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "Job id, or a name for that name's newest job.",
+          "description": "Job id, the start of its `short_id`, or a name for that name's newest job.",
           "type": "string"
         }
       },
@@ -302,7 +302,7 @@ expression: "serde_json::to_string_pretty(&tools).unwrap()"
           "type": "number"
         },
         "id": {
-          "description": "Job id, or a name for that name's newest job.",
+          "description": "Job id, the start of its `short_id`, or a name for that name's newest job.",
           "type": "string"
         },
         "signal": {

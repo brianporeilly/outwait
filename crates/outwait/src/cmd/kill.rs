@@ -17,7 +17,7 @@ use crate::{ErrorBody, Failure};
 /// processes survive even that.
 #[derive(Debug, Args)]
 pub(crate) struct KillArgs {
-    /// Job id, or a name for that name's latest job.
+    /// Job id, the start of a short id, or a name for that name's latest job in this project.
     #[arg(required_unless_present = "tag")]
     id: Option<String>,
     /// Stop every running job with this tag, and what finished ones left behind.
@@ -164,7 +164,7 @@ pub(crate) fn kill(args: &KillArgs) -> Result<u8, Failure> {
             crate::exit::SUCCESS
         });
     }
-    let dir = super::find(args.id.as_deref().unwrap_or_default())?;
+    let dir = super::find_to_stop(args.id.as_deref().unwrap_or_default())?;
     let reply = stop(&dir, args.signal, args.grace)?;
     if args.json {
         serde_json::to_writer(&mut out, &reply)?;
