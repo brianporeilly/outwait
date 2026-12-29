@@ -6,18 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
+Shows why a command failed right away, and how to find the rest of its output.
+
 ### Added
 
-- `ow suggest --shell-timeout DURATION|none`, or `OUTWAIT_SHELL_TIMEOUT` in the environment, says how long the
-  harness lets a shell line run. Suggested waits then last almost that long, instead of always 100 seconds.
+- **Likely errors first.** When a command fails, `ow wait` and `ow run --wait` show the first lines that look like errors
+  before the last lines of output, or the end of stderr if no line does. In JSON and `ow mcp` they are in `errors`, with
+  `errors_truncated`. `--errors N` sets how many lines (default 30, 0 for none).
+- **A hint after a failure** says how many lines of output were kept and how to search them, so that nothing needs to run
+  again: on stderr, or as `hint` in JSON.
+- `ow suggest --shell-timeout DURATION|none`, or `OUTWAIT_SHELL_TIMEOUT` in the environment, says how long the harness
+  lets a shell line run. Suggested waits then last almost that long, instead of always 100 seconds.
 
 ### Changed
 
-- **A wait on a command that failed also shows the lines that look like errors**, before the last lines: in JSON as
-  `errors` and `errors_truncated`, also from `ow mcp`. `--errors N` sets how many lines (default 30, 0 for none).
-- After a failure, a hint (`hint` in JSON) says how many lines of output there are and how to search them.
-- `ow suggest` refuses loops that never end because `pgrep -f` finds the shell running them, also when they check
+- The `ow suggest` hook also refuses loops that never end because `pgrep -f` finds the shell running them, if they check
   something else too, such as `while pgrep -f 'make a' || ! ls out/*.o`.
+- The line that `ow suggest` gives to run instead of a filtered build prints the hint on stderr if the build fails.
 
 ## [0.3.0] - 2026-12-24
 
