@@ -169,6 +169,12 @@ fn a_job_from_start_to_finish() {
     assert_eq!(report["timeout_s"], 50.0);
     assert_eq!(report["tail"].as_array().unwrap().len(), 3);
 
+    // The hint names the tool, not the command.
+    let short = client.ok("wait", &json!({ "id": "build", "tail": 1 }));
+    let hint = short["hint"].as_str().unwrap();
+    assert!(hint.contains("call `read` with `grep`"), "{hint}");
+    assert!(!hint.contains("ow read"), "{hint}");
+
     let page = client.ok(
         "read",
         &json!({ "id": "build", "stream": "out", "head": 1 }),

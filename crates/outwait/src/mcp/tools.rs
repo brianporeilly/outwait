@@ -261,7 +261,8 @@ fn wait(input: &WaitInput, timeout: Duration, cancel: &Arc<AtomicBool>) -> Resul
 }
 
 fn wait_on(dir: &JobDir, conditions: &Conditions, tail: TailLimit) -> Result<Value, Failure> {
-    let (_, report) = wait_report(dir, conditions, tail)?;
+    let (_, mut report) = wait_report(dir, conditions, tail)?;
+    report.hint_for_tools();
     reply(&report)
 }
 

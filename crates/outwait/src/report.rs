@@ -89,6 +89,9 @@ pub(crate) struct Report {
     /// The tail as recorded, for the human form.
     #[serde(skip)]
     tail_lines: Vec<Line>,
+    /// `wait` only: how to read the rest of a failed command's output, if some was left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
     warnings: Vec<String>,
 }
 
@@ -267,14 +270,20 @@ impl TailLimit {
         lines.len() - fitting.max(1).min(lines.len())
     }
 
-    /// Where the tail starts in `summary.tail`, and the lines before it that look like errors.
+    /// Where the tail starts in `summary.tail`, and if the command failed, the lines before it
+    /// that look like errors.
     /// They get at least half of the byte limit if they need it.
-    fn with_errors(self, dir: &JobDir, summary: &Summary) -> Result<(usize, Errors), Failure> {
+    fn choose(
+        self,
+        dir: &JobDir,
+        summary: &Summary,
+        failed: bool,
+    ) -> Result<(usize, Errors), Failure> {
         let (lines, max_bytes) = (&summary.tail, self.max_bytes);
         let first = self.first(lines, max_bytes);
         let total = summary.lines.out + summary.lines.err;
         let below = |first| total.saturating_sub(count(lines.len() - first));
-        if self.errors == 0 || below(first) == 0 {
+        if !failed || self.errors == 0 || below(first) == 0 {
             return Ok((first, Errors::default()));
         }
         let half = self.first(lines, max_bytes / 2);
@@ -323,8 +332,7 @@ impl Report {
         };
         let failed = fired == Some(Fired::Exit) && exit.as_ref().is_some_and(is_failure);
         let (first, errors) = match tail {
-            Some(tail) if failed => tail.with_errors(dir, &summary)?,
-            Some(tail) => (tail.first(&summary.tail, tail.max_bytes), Errors::default()),
+            Some(tail) => tail.choose(dir, &summary, failed)?,
             None => (0, Errors::default()),
         };
         summary.tail.drain(..first);
@@ -387,9 +395,13 @@ impl Report {
             error_lines: errors.lines,
             only_stderr: errors.only_stderr,
             tail_lines: summary.tail,
+            hint: None,
             warnings: Vec::new(),
         };
         report.warnings = report.compute_warnings();
+        report.hint = (failed && tail.is_some())
+            .then(|| report.how_to_read())
+            .flatten();
         if report.io != meta.io {
             report.warnings.push(
                 "no pseudo-terminal was available, so stdout is a pipe and the command may hold \
@@ -398,6 +410,52 @@ impl Report {
             );
         }
         Ok(report)
+    }
+
+    /// What there is to read after a failure, so that the command isn't run again for it.
+    fn kept(&self) -> String {
+        let Counts { out, err } = self.lines;
+        let streams = if err == 0 || out == 0 {
+            String::new()
+        } else {
+            format!(" ({out} stdout, {err} stderr)")
+        };
+        let kept = if self.omitted_bytes > 0 {
+            "most output is kept"
+        } else {
+            "all output is kept"
+        };
+        format!(
+            "{kept}, {}{streams}; no need to run it again to see more",
+            count_lines(out + err)
+        )
+    }
+
+    /// The hint, if the tail leaves out lines.
+    fn how_to_read(&self) -> Option<String> {
+        if self.lines.out + self.lines.err <= count(self.tail_lines.len()) {
+            return None;
+        }
+        let id = &self.id;
+        let stderr = if self.lines.err > 0 && self.lines.out > 0 {
+            format!(", `ow read {id} --stream err --tail 50` shows the end of stderr")
+        } else {
+            String::new()
+        };
+        Some(format!(
+            "{}: `ow read {id} --grep REGEX -C 5` searches it{stderr}",
+            self.kept()
+        ))
+    }
+
+    /// Names the tools of `ow mcp` in the hint, not commands.
+    pub(crate) fn hint_for_tools(&mut self) {
+        if self.hint.is_some() {
+            self.hint = Some(format!(
+                "{}: call `read` with `grep` and `context` to search it, or with `stream` and `tail`",
+                self.kept()
+            ));
+        }
     }
 
     fn compute_warnings(&self) -> Vec<String> {
@@ -510,7 +568,7 @@ impl Report {
         color: bool,
     ) -> io::Result<()> {
         if self.tail.is_some() {
-            if self.tail_truncated == Some(true) {
+            if self.tail_truncated == Some(true) && self.hint.is_none() {
                 writeln!(
                     err,
                     "note: earlier lines were left out (--max-bytes); `ow read {}` shows them",
@@ -523,19 +581,8 @@ impl Report {
                 writeln!(out, "{}", render.text(line))?;
             }
             writeln!(out, "{}", self.outcome())?;
-            if !self.error_lines.is_empty() {
-                let more = if self.errors_truncated == Some(true) {
-                    "more lines look like errors; "
-                } else {
-                    ""
-                };
-                writeln!(
-                    err,
-                    "note: {more}`ow read {id}` shows all {}, `ow read {id} --grep REGEX -C 5` \
-                     searches them",
-                    count_lines(self.lines.out + self.lines.err),
-                    id = self.id
-                )?;
+            if let Some(hint) = &self.hint {
+                writeln!(err, "note: {hint}")?;
             }
         } else {
             writeln!(out, "{}", self.outcome())?;

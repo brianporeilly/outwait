@@ -28,7 +28,8 @@ The pattern was chosen on about half of them. On the others, which it had not be
 - The first ones, because later errors often follow from them; the end is in the tail anyway.
 - Context comes from the same stream, since the other one may be mixed in at any line.
 - If nothing looks like an error, the end of stderr is shown.
-- The log stays complete, and a note says how to read it.
+- **A hint says how much output there is and how to search it**, only after a failure and only if lines were left out. An
+  agent needs it then, and instructions given earlier may be forgotten or never have been there.
 
 ## Alternatives considered
 

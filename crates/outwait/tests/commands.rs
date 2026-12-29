@@ -987,7 +987,8 @@ a.c:3: error: no x
     let out = String::from_utf8(output.stdout).unwrap();
     assert!(out.starts_with(shown), "{out}");
     let err = String::from_utf8(output.stderr).unwrap();
-    assert!(err.contains("`ow read a-1` shows all 101 lines"), "{err}");
+    let hint = "note: all output is kept, 101 lines; no need to run it again to see more: `ow read a-1 --grep";
+    assert!(err.contains(hint), "{err}");
 
     let json = |options: &[&str], script: &str| -> Value {
         let output = run(&[options, &["--json"]].concat(), script);
@@ -1023,6 +1024,13 @@ a.c:3: error: no x
     }
     let report = json(&[], "echo 'bad magic number' >&2; seq 9; exit 1");
     assert_eq!(report["errors"][0]["text"], "bad magic number");
+    let hint = report["hint"].as_str().unwrap();
+    assert!(hint.contains("10 lines (9 stdout, 1 stderr)"), "{hint}");
+    assert!(hint.contains("--stream err --tail 50"), "{hint}");
+    // Nothing was left out, or nothing went wrong.
+    for script in ["echo a; exit 1", "seq 9"] {
+        assert!(json(&[], script).get("hint").is_none(), "{script}");
+    }
 }
 
 #[test]
@@ -1793,7 +1801,7 @@ fn suggest_reports_and_exits_with_1() {
     state.ow().arg("suggest").assert().code(125);
 }
 
-/// The line runs in place of the original: the same output, and the exit code of the build.
+/// The line runs in place of the original: the same output, a hint if it failed, and the exit code of the build.
 #[test]
 fn suggest_has_a_line_to_run() {
     let state = State::new();
@@ -1811,7 +1819,11 @@ fn suggest_has_a_line_to_run() {
         .output()
         .unwrap();
     assert_eq!(stdout(&output), "1\n2\n3\n");
-    assert_eq!(stderr(&output), "oops\n");
+    // Its stderr, after a hint on how to read what `head` left out.
+    let err = stderr(&output);
+    let (hint, rest) = err.split_once('\n').unwrap();
+    assert!(hint.starts_with("note: all output is kept"), "{err}");
+    assert_eq!(rest, "oops\n");
 
     let (reply, _) = state.json(&["suggest", "if make | grep x; then echo; fi"]);
     assert_eq!(reply.get("line"), None);

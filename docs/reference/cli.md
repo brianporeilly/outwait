@@ -258,7 +258,7 @@ processes](../explanation/decisions/0011-a-job-ends-twice.md) go to stderr:
 warning: the command exited but left 1 process running (pid 41301); stop it with `ow kill build-1`
 ```
 
-With lines that look like errors, both parts have a heading, and a note on stderr says how to read the rest:
+With lines that look like errors, both parts have a heading:
 
 ```text
 --- lines that look like errors ---
@@ -270,6 +270,13 @@ assertion `left == right` failed
   left: 100
  right: 107
 --- last 10 lines ---
+```
+
+If the command failed and some of its output isn't in the last lines, a hint says how much there is and how to read it,
+on stderr or as `hint` in JSON:
+
+```text
+note: all output is kept, 165 lines (157 stdout, 8 stderr); no need to run it again to see more: `ow read test-1 --grep REGEX -C 5` searches it, `ow read test-1 --stream err --tail 50` shows the end of stderr
 ```
 
 JSON is the [job report](#job-report) with `fired`, `errors` and `tail`.
@@ -588,7 +595,8 @@ line. The rest of it stays as it was written.
 | `wait_loop` | the `ow wait` in `use` |
 
 If the job still runs after that, the exit code is 124, the filters get what there is so far, and a note
-on stderr names the `ow wait` that waits again.
+on stderr names the `ow wait` that waits again. If the command failed, the [hint](#output-in-the-report) on how to
+read the rest of its output is on stderr too.
 
 There is no `line` if nothing has `refuse`, or if not all of it can be replaced so that the line still does the
 same: in `bash -c '...'` or backquotes, where the exit code of the filter decides on something
@@ -718,4 +726,5 @@ The JSON reply of `status`, `wait` and `run --wait`:
 | `errors_truncated` | `wait` only: more lines look like errors. |
 | `tail` | `wait` only: the last lines, normalized without color, as in `read --json` ([output in the report](#output-in-the-report)). |
 | `tail_truncated` | `wait` only: `--max-bytes` left out lines that `--tail` asked for. |
+| `hint` | `wait` only, if the command failed and `tail` leaves out lines: how much output there is and how to read it, for people and models. The text may change. |
 | `warnings` | Human-readable warnings, also printed on stderr in human mode. |
