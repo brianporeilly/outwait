@@ -1532,6 +1532,74 @@ fn short_ids_are_shown_and_found() {
 }
 
 #[test]
+fn jobs_without_a_name_are_named_after_their_command() {
+    let state = State::new();
+    let testbin = outwait_testbin::path();
+    let testbin = testbin.to_str().unwrap();
+    let script = format!("{testbin} out:s3cret");
+    for id in ["outwait-testbin-1", "outwait-testbin-2"] {
+        let (run, code) = state.json(&["run", "--wait", "--", "sh", "-c", &script]);
+        assert_eq!(code, 0);
+        assert_eq!(run["id"], id);
+        assert_eq!(run["name"], "outwait-testbin");
+    }
+    let (read, _) = state.json(&["read", "outwait-testbin"]);
+    assert_eq!(read["id"], "outwait-testbin-2");
+
+    // For `gc`, they are one name together, or the last job of every command would stay forever.
+    state.json(&["run", "--wait", "--", "true"]);
+    state.finished("true-named", &["exit:0"]);
+    let (gc, _) = state.json(&["gc", "--older-than", "0"]);
+    let removed: Vec<&str> = gc["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(removed, ["outwait-testbin-1", "outwait-testbin-2"]);
+}
+
+/// What `ow suggest` calls a job must be the name that `ow run` gives it.
+#[test]
+fn suggested_names_are_those_of_the_jobs() {
+    let state = State::new();
+    let bin = tempfile::tempdir().unwrap();
+    for program in ["cargo", "make", "npm", "pytest", "python3"] {
+        std::os::unix::fs::symlink("/bin/true", bin.path().join(program)).unwrap();
+    }
+    let path = format!("{}:/usr/bin:/bin", bin.path().display());
+    for line in [
+        "cargo test -p 'a b' 2>&1 | tail -5",
+        "cd /tmp && A=1 timeout 60 cargo nextest run | grep x",
+        "make -j8 all | tail",
+        "make $EMPTY check | tail",
+        "npm run build:web | tail",
+        "python3 -I -m pytest -q | tail",
+        "(cd /tmp && make) | tail",
+    ] {
+        let (reply, _) = state.json(&["suggest", line]);
+        let instead = reply["suggestions"][0]["use"].as_str().unwrap();
+        let parts: Vec<&str> = instead.split('`').collect();
+        let ow = env!("CARGO_BIN_EXE_ow");
+        let read = parts
+            .iter()
+            .find_map(|part| part.strip_prefix("ow read "))
+            .unwrap_or_else(|| panic!("{instead}"));
+        let name = read.split(' ').next().unwrap();
+        let run = parts[1].strip_prefix("ow").unwrap();
+        let ran = Command::new("bash")
+            .env("PATH", &path)
+            .env("OUTWAIT_DIR", state.path())
+            .args(["-c", &format!("{ow}{run}")])
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{line}: {ran:?}");
+        let (newest, _) = state.json(&["ls", "--limit", "1"]);
+        assert_eq!(newest["jobs"][0]["name"], name, "{line}: {run}");
+    }
+}
+
+#[test]
 fn ls_with_no_jobs() {
     let state = State::new();
     let output = state.ow().arg("ls").output().unwrap();
@@ -2075,7 +2143,7 @@ fn suggest_as_a_hook() {
         r#"{"tool_name":"Bash","tool_input":{"command":"cargo test | tail; sleep 9; tail x.log"}}"#,
     );
     assert_eq!(refused.status.code(), Some(2));
-    assert!(stderr(&refused).contains("ow run --name test"));
+    assert!(stderr(&refused).contains("ow run --wait"));
     assert!(!stderr(&refused).contains("sleeps"));
     assert_eq!(stdout(&refused), "");
     for fine in [

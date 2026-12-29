@@ -39,7 +39,7 @@ arrive late. Add `--io pipes` to the instruction's `ow run` to accept that witho
 ## Check it works
 
 1. Ask Codex to "start `sleep 30 && echo done` with outwait, then check on it".
-2. It should call `ow run --name … -- sh -c 'sleep 30 && echo done'`, then `ow wait … --json`.
+2. It should call `ow run -- sh -c 'sleep 30 && echo done'`, then `ow wait … --json`.
 3. While it waits, `OUTWAIT_DIR=… ow status NAME` in your own terminal shows the job running.
 4. Once Codex's command has returned, the job must still be there, and `ow read NAME` shows
    `done`. If the job is gone or `lost`, the harness stopped the supervisor when the command

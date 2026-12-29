@@ -93,8 +93,8 @@ impl Edit {
         })
     }
 
-    /// The text to put in; `name` is the job's, and `limit` how long to wait.
-    fn text(&self, line: &str, name: &str, limit: &str) -> Option<String> {
+    /// The text to put in; `limit` is how long to wait.
+    fn text(&self, line: &str, limit: &str) -> Option<String> {
         let (run, filters, stderr) = match &self.to {
             To::Wait(options) => return Some(format!("ow wait --timeout {limit} {options}")),
             To::Part(span) => return Some(line.get(span.0..span.1)?.to_owned()),
@@ -116,7 +116,7 @@ impl Edit {
         // By its id: another session may start a job with the same name. `||` keeps `set -e` from
         // ending the script before the output is shown.
         Some(format!(
-            "{{ __ow=$(ow run --quiet --name {name} --io pipes {run}) && {{ __ow_rc=0; \
+            "{{ __ow=$(ow run --quiet --io pipes {run}) && {{ __ow_rc=0; \
              ow wait \"$__ow\" --tail 0 --timeout {limit} >/dev/null || __ow_rc=$?; \
              {shown}ow read \"$__ow\" --max-bytes 0{stream} | {filters}; (exit $__ow_rc); }}; }}"
         ))
@@ -150,15 +150,15 @@ pub(super) fn exit_code_is_used(pipeline: &[Command], tested: bool, rest: &[Item
         || (greps && rest.first() == Some(&Item::Or))
 }
 
-/// The line after all `edits`, each with the name of its job.
-pub(super) fn apply(line: &str, mut edits: Vec<(Edit, String)>, limit: &str) -> Option<String> {
-    edits.sort_by_key(|(edit, _)| edit.span);
+/// The line after all `edits`.
+pub(super) fn apply(line: &str, mut edits: Vec<Edit>, limit: &str) -> Option<String> {
+    edits.sort_by_key(|edit| edit.span);
     let mut text = String::new();
     let mut at = 0;
-    for (edit, name) in &edits {
+    for edit in &edits {
         // Fails if one is inside another.
         text.push_str(line.get(at..edit.span.0)?);
-        text.push_str(&edit.text(line, name, limit)?);
+        text.push_str(&edit.text(line, limit)?);
         at = edit.span.1;
     }
     text.push_str(line.get(at..)?);
@@ -178,7 +178,7 @@ mod tests {
     fn job(options: &str, filters: &str) -> String {
         let options = options.replace("SH", r#"sh -c 'exec "$@" 2>&1' sh"#);
         format!(
-            "{{ __ow=$(ow run --quiet --name {options}) && {{ __ow_rc=0; ow wait \"$__ow\" --tail 0 \
+            "{{ __ow=$(ow run --quiet {options}) && {{ __ow_rc=0; ow wait \"$__ow\" --tail 0 \
              --timeout 100s >/dev/null || __ow_rc=$?; ow read \"$__ow\" --max-bytes 0 | {filters}; \
              (exit $__ow_rc); }}; }}"
         )
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn replaces_what_is_refused() {
-        let test = job("test --io pipes -- SH cargo test", "tail -20");
+        let test = job("--io pipes -- SH cargo test", "tail -20");
         for (line, expected) in [
             ("cargo test 2>&1 | tail -20", test.clone()),
             ("cargo test |& tail -20", test.clone()),
@@ -207,7 +207,7 @@ mod tests {
                 format!(
                     "{} # end",
                     job(
-                        "bench --io pipes --env \"A=$x\" --env B=\"$y z\" -- SH ./bench.sh",
+                        "--io pipes --env \"A=$x\" --env B=\"$y z\" -- SH ./bench.sh",
                         "grep -E 'a|b' |\n  sort > \"$d/x\""
                     )
                 ),
@@ -216,16 +216,16 @@ mod tests {
                 "(cd app && make) 2>&1 | tail; pytest 2>&1 | tail -3",
                 format!(
                     "{}; {}",
-                    job("make --io pipes -- SH bash -c 'cd app && make'", "tail"),
-                    job("pytest --io pipes -- SH pytest", "tail -3")
+                    job("--io pipes -- SH bash -c 'cd app && make'", "tail"),
+                    job("--io pipes -- SH pytest", "tail -3")
                 ),
             ),
             (
                 "make 2>&1 | tail; make 2>&1 | head -3",
                 format!(
                     "{}; {}",
-                    job("make --io pipes -- SH make", "tail"),
-                    job("make --io pipes -- SH make", "head -3")
+                    job("--io pipes -- SH make", "tail"),
+                    job("--io pipes -- SH make", "head -3")
                 ),
             ),
             (

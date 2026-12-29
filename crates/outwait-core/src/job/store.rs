@@ -102,7 +102,7 @@ pub struct GcOptions {
     /// Remove only jobs that ended at least this long ago.
     pub older_than: Duration,
     /// Keep this many of the newest finished jobs of each name, however old. Jobs without a
-    /// name count as one name.
+    /// name, or named after their command, count as one name.
     pub keep: usize,
     /// Only report what would be removed.
     pub dry_run: bool,
@@ -234,7 +234,7 @@ fn finished(dir: &JobDir, now: u64) -> Result<Option<Candidate>, JobError> {
         _ => return Ok(None),
     };
     Ok(Some(Candidate {
-        name: meta.name,
+        name: meta.name.filter(|_| !meta.name_from_command),
         created_unix_ms: meta.created_unix_ms,
         ended_unix_ms,
         bytes: usage.bytes,

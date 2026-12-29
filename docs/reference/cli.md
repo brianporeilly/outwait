@@ -99,7 +99,7 @@ failed to). Put `--` before a command whose arguments look like outwait flags.
 
 | Flag | Meaning |
 | --- | --- |
-| `--name NAME` | Ids become `NAME-1`, `NAME-2`, … Letters, digits, `.`, `_` and `-`. |
+| `--name NAME` | Ids become `NAME-1`, `NAME-2`, … Letters, digits, `.`, `_` and `-`. Default: a [name from the command](#names-from-commands). |
 | `--tag TAG,…` | Tag the job, to find it with `ls --tag` and `kill --tag`. Repeat the flag or separate with commas; the same characters as in a name. Tags in `OUTWAIT_TAGS` are added. |
 | `--env KEY=VALUE` | Set a variable for the command; repeatable. The rest of the environment is inherited. |
 | `--cwd DIR` | Working directory for the command. Default: the current one. |
@@ -119,6 +119,25 @@ Human output: the job id on stdout, and a hint on stderr, which `--quiet` leaves
 
 When it waits, the output is `ow wait`'s instead. A command that can't start is still a job: its
 `exit.json` holds the error, and `run` exits with 127.
+
+### Names from commands
+
+Without `--name`, a job is named after its command: the program, with its subcommand, task or script if it is one that `ow`
+knows.
+
+| Command | Name |
+| --- | --- |
+| `cargo test -p core` | `cargo-test` |
+| `npm run build` | `npm-build` |
+| `make -j8 release` | `make-release` |
+| `python3 tools/train.py --token …` | `train` |
+| `npx vitest run`, `python3 -m pytest` | `vitest`, `pytest` |
+| `timeout 600 cargo test`, `sh -c 'cargo test 2>&1'` | `cargo-test` |
+| `sh -c 'cd app && make'` | `sh` |
+
+Other arguments are never used, because they can hold secrets. With an option that `ow` doesn't know before the subcommand,
+the name is only the program. A name has at most 40 characters. Which names commands get may change in any release:
+use `--name` or the printed id in scripts.
 
 ### I/O modes
 
@@ -555,7 +574,7 @@ for an hour. Running and draining jobs are never removed.
 | Flag | Meaning |
 | --- | --- |
 | `--older-than DURATION` | Default `7d`. `0` removes every finished job not kept by `--keep`. |
-| `--keep N` | Keep the N newest finished jobs of each name, however old; jobs without a name count as one name. Default 1, so a name keeps meaning its latest job and numbering goes on (`build-4` after `build-3`). |
+| `--keep N` | Keep the N newest finished jobs of each name, however old; jobs [named after their command](#names-from-commands) count as one name together. Default 1, so a name keeps meaning its latest job and numbering goes on (`build-4` after `build-3`). |
 | `--dry-run`, `-n` | Show what would be removed; remove nothing. |
 
 When it ended is the latest of its exit record and the last change to its files. A job is

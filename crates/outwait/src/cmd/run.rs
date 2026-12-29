@@ -11,13 +11,14 @@ use outwait_core::log::WriterOptions;
 use serde::Serialize;
 
 use super::wait::{WaitOptions, hint_if_interrupted, wait_and_report};
-use crate::Failure;
 use crate::units::{parse_duration, parse_size};
+use crate::{Failure, name};
 
 /// Start a command in the background and print its job id, or wait on it.
 #[derive(Debug, Args)]
 pub(crate) struct RunArgs {
-    /// Name the job; its id becomes NAME-1, NAME-2, ...
+    /// Name the job; its id becomes NAME-1, NAME-2, ... Default: a name from the command, such as
+    /// `cargo-test`.
     #[arg(long)]
     name: Option<String>,
     /// Tag the job, to find it with `ls --tag` and `kill --tag` (repeat, or separate with commas).
@@ -158,6 +159,16 @@ fn inherited_tags() -> Result<Vec<String>, Failure> {
 /// an error (and there is no reply), because the wait reports it like any other exit.
 pub(crate) fn start(mut spec: JobSpec, waits: bool) -> Result<(JobDir, Option<Reply>), Failure> {
     spec.tags.extend(inherited_tags()?);
+    if spec.name.is_none() {
+        let words: Vec<_> = spec
+            .argv
+            .iter()
+            .map(|word| word.to_string_lossy())
+            .collect();
+        let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
+        spec.name = Some(name::of(&words));
+        spec.name_from_command = true;
+    }
     let state = job::state_dir()?;
     match job::start(&state, &spec, &std::env::current_exe()?) {
         Ok(started) => {

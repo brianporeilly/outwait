@@ -10,7 +10,7 @@ Arguments:
   <COMMAND>...  The command and its arguments
 
 Options:
-      --name <NAME>              Name the job; its id becomes NAME-1, NAME-2, ...
+      --name <NAME>              Name the job; its id becomes NAME-1, NAME-2, ... Default: a name from the command, such as `cargo-test`
       --tag <TAG>                Tag the job, to find it with `ls --tag` and `kill --tag` (repeat, or separate with commas). Tags in `OUTWAIT_TAGS` are added
       --env <KEY=VALUE>          Set a variable for the command (repeatable)
       --cwd <DIR>                Working directory for the command (default: the current one)

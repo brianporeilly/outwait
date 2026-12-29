@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Jobs without `--name` are named after their command:** `cargo test` becomes `cargo-test-1`, and `ow wait cargo-test` finds
+  it. Their ids were random characters, and `name` was null. Only the program and a known subcommand, task or script
+  are used, because other arguments can hold secrets.
+- `ow suggest` leaves out `--name` where the job gets a good name anyway.
 - **A job name means its newest job in the current project,** and only if there is none, the newest one anywhere, with a note
   that says where it was started. The project is the closest directory upwards with a `.git`. `ow mcp` still looks everywhere.
 - **`ow kill NAME` no longer stops a job of another project.** It fails with `job_elsewhere` and names the exact id to use.

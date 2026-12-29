@@ -11,12 +11,12 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use clap::CommandFactory;
-use outwait_core::job::validate_name;
 use regex::Regex;
 use serde::Serialize;
 
 use self::rewrite::Edit;
 use crate::cmd::wait::Timeout;
+use crate::name;
 use crate::shell::{self, Command, Item, Word};
 use crate::shell_timeout::longest_wait;
 
@@ -117,12 +117,11 @@ pub(crate) fn suggest_line(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<S
     (suggestions, line)
 }
 
-/// Suggestions for a line, and how to replace what should be refused, each with the name of its job.
-/// `None` if that isn't possible.
-fn read(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>) {
+/// Suggestions for a line, and how to replace what should be refused. `None` if that isn't possible.
+fn read(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<Vec<Edit>>) {
     let mut edits = Some(Vec::new());
-    let mut add = |edit: Option<Edit>, name: &str| match (&mut edits, edit) {
-        (Some(edits), Some(edit)) => edits.push((edit, name.to_owned())),
+    let mut add = |edit: Option<Edit>| match (&mut edits, edit) {
+        (Some(edits), Some(edit)) => edits.push(edit),
         (edits, _) => *edits = None,
     };
     let mut found = Vec::new();
@@ -136,25 +135,22 @@ fn read(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>
         let suggestion = match finding {
             Finding::Wait(suggestion, edit) => {
                 if suggestion.refuse {
-                    add(edit, "");
+                    add(edit);
                 }
                 suggestion
             }
             Finding::Pipe(mut pipe) => {
                 let suggestion = pipe.suggestion(mode);
                 let edits = std::mem::take(&mut pipe.edits);
+                for edit in edits {
+                    add(edit);
+                }
                 if pipes.contains(&suggestion) {
-                    for edit in edits {
-                        add(edit, &pipe.task);
-                    }
                     continue;
                 }
                 pipes.push(suggestion);
-                pipe.task = unused_name(pipe.task, &names);
-                names.push(pipe.task.clone());
-                for edit in edits {
-                    add(edit, &pipe.task);
-                }
+                pipe.job.make_unique(&names);
+                names.push(pipe.job.name.clone());
                 pipe.suggestion(mode)
             }
         };
@@ -171,16 +167,52 @@ fn read(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<Vec<(Edit, String)>>
     (suggestions, edits)
 }
 
-/// The name, or the first of `name-b`, `name-c` and so on if other jobs have it: `ow read NAME` would
-/// only show the latest of them. Not `name-2`, which is the id of the second job called `name`.
-fn unused_name(name: String, names: &[String]) -> String {
-    if !names.contains(&name) {
-        return name;
+/// What a suggested job is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct JobName {
+    name: String,
+    /// Whether `ow run` gives it this name without `--name`.
+    is_automatic: bool,
+}
+
+impl JobName {
+    /// For a command after `ow run --`.
+    fn of(words: &[Word]) -> Self {
+        let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        let name = name::of(&texts);
+        // What the shell puts in could change the name.
+        let is_certain = words.iter().all(|word| {
+            word.expansions.is_empty() && !word.raw.contains(['*', '?', '[', '{', '~'])
+        });
+        Self {
+            is_automatic: is_certain && !name::is_shell(&name),
+            name,
+        }
     }
-    ('b'..='z')
-        .map(|letter| format!("{name}-{letter}"))
-        .find(|other| !names.contains(other))
-        .unwrap_or(name)
+
+    /// The option for `ow run`, with a space after it, if it is needed.
+    fn option(&self) -> String {
+        if self.is_automatic {
+            String::new()
+        } else {
+            format!("--name {} ", self.name)
+        }
+    }
+
+    /// Uses the first of `name-b`, `name-c` and so on if other jobs have the name: `ow read NAME` would only
+    /// show the latest of them. Not `name-2`, which is the id of the second job called `name`.
+    fn make_unique(&mut self, names: &[String]) {
+        if !names.contains(&self.name) {
+            return;
+        }
+        let unused = ('b'..='z')
+            .map(|letter| format!("{}-{letter}", self.name))
+            .find(|other| !names.contains(other));
+        if let Some(name) = unused {
+            self.name = name;
+            self.is_automatic = false;
+        }
+    }
 }
 
 /// Something found in a line.
@@ -197,8 +229,8 @@ struct Pipe {
     /// What to call it, and the last filter.
     what: String,
     filter: String,
-    /// A name for the job, and what follows the options of `ow run`.
-    task: String,
+    /// The job's name, and what follows the options of `ow run`.
+    job: JobName,
     run: String,
     /// The filters as written, unless `--tail` does.
     views: Vec<View>,
@@ -215,7 +247,8 @@ struct View {
 
 impl Pipe {
     fn suggestion(&self, mode: Mode) -> Suggestion {
-        let Self { task, run, .. } = self;
+        let Self { job, run, .. } = self;
+        let (task, name) = (&job.name, job.option());
         let place = if self.in_loop {
             "in place of the pipeline, inside the loop"
         } else {
@@ -249,7 +282,7 @@ impl Pipe {
             code: "filtered_command",
             why: hides_exit_code(&self.filter, &self.what),
             instead: format!(
-                "run `ow run --name {task} --wait --tail 40 --timeout {} {io}{run}` {place}; it keeps \
+                "run `ow run {name}--wait --tail 40 --timeout {} {io}{run}` {place}; it keeps \
                  the exit code and all of the output; {view}{after}",
                 mode.limit()
             ),
@@ -263,7 +296,7 @@ impl Pipe {
 fn add_pipe(found: &mut Vec<Finding>, pipe: Pipe, again: bool) {
     if again
         && let Some(Finding::Pipe(last)) = found.last_mut()
-        && (&last.task, &last.run) == (&pipe.task, &pipe.run)
+        && (&last.job, &last.run) == (&pipe.job, &pipe.run)
     {
         last.views.extend(pipe.views);
         last.edits.extend(pipe.edits);
@@ -877,22 +910,25 @@ fn looks_at(pipeline: &[Command]) -> Option<Check> {
     seen.filter(|_| check.is_some() || is_test)
 }
 
-/// The name and command for `ow run`, if the command is known.
+/// The job's name, and what follows `ow run`, if the command is known.
 fn job_for(waited: Option<&Command>) -> (String, String) {
     waited
-        .and_then(|command| {
-            let (name, arguments) = program(command)?;
-            let name = task_name(name, arguments).to_owned();
-            Some((name, as_arguments(command)))
-        })
-        .unwrap_or_else(|| ("NAME".to_owned(), "-- COMMAND".to_owned()))
+        .filter(|command| program(command).is_some())
+        .map_or_else(
+            || ("NAME".to_owned(), "--name NAME -- COMMAND".to_owned()),
+            |command| {
+                let job = JobName::of(split_variables(command).1);
+                let run = format!("{}{}", job.option(), as_arguments(command));
+                (job.name, run)
+            },
+        )
 }
 
 /// How to do better than waiting from the outside.
 fn next_time(waited: Option<&Command>) -> String {
     let (name, command) = job_for(waited);
     format!(
-        "Next time, start the command with `ow run --name {name} {command}`: then `ow wait {name}` has \
+        "Next time, start the command with `ow run {command}`: then `ow wait {name}` has \
          its exit code too"
     )
 }
@@ -902,7 +938,7 @@ fn wait_for_job(waited: Option<&Command>, mode: Mode) -> String {
     let limit = mode.limit();
     let (name, command) = job_for(waited);
     format!(
-        "start such a command with `ow run --name {name} {command}`; then `ow wait {name} --timeout \
+        "start such a command with `ow run {command}`; then `ow wait {name} --timeout \
          {limit}` returns when it ends, with its exit code; add `--until REGEX` or `--fail-on REGEX` for \
          a line of output. If it already runs without `ow`, wait with `ow wait --timeout {limit} --pid \
          PID` or `ow wait --timeout {limit} --file FILE --until REGEX`"
@@ -1083,14 +1119,17 @@ fn filtered_group(
     {
         return None;
     }
-    let (task, _) = build(last)?;
+    build(last)?;
     let run = format!("-- bash -c '{}'", script.replace('\'', r"'\''"));
     let edit = Edit::of_job(pipeline, &run, start)
         .filter(|_| start.is_some() && !rewrite::exit_code_is_used(pipeline, tested, rest));
     Some(Pipe {
         what: "the commands in parentheses".to_owned(),
         filter: filter.to_owned(),
-        task: task.to_owned(),
+        job: JobName {
+            name: JobName::of(split_variables(last).1).name,
+            is_automatic: false,
+        },
         run,
         views: view(filters).into_iter().collect(),
         in_loop: false,
@@ -1098,8 +1137,8 @@ fn filtered_group(
     })
 }
 
-/// A name for the job and the program, if the command builds or tests something and needs no input.
-fn build(command: &Command) -> Option<(&str, &str)> {
+/// The program or script, if the command builds or tests something and needs no input.
+fn build(command: &Command) -> Option<&str> {
     let (name, arguments) = program(command)?;
     // The suggested command wouldn't get the input, or write the file.
     let uses_stdin = |word: &Word| matches!(word.text.as_str(), "-" | "/dev/stdin");
@@ -1107,16 +1146,9 @@ fn build(command: &Command) -> Option<(&str, &str)> {
         return None;
     }
     if is_build(name, arguments) {
-        return Some((task_name(name, arguments), name));
+        return Some(name);
     }
-    let script = build_script(command)?;
-    let stem = script.split('.').next().unwrap_or(script);
-    let task = if validate_name(stem).is_ok() {
-        stem
-    } else {
-        "build"
-    };
-    Some((task, script))
+    build_script(command)
 }
 
 /// The file name of a project's own script that a command runs, if it is named after building or
@@ -1169,13 +1201,13 @@ fn has_script_ending(path: &str) -> bool {
 fn filtered(pipeline: &[Command], in_loop: bool, is_used: bool) -> Option<Pipe> {
     let (first, filters) = pipeline.split_first()?;
     let filter = last_filter(filters)?;
-    let (task, name) = build(first)?;
+    let name = build(first)?;
     let run = as_arguments(first);
     Some(Pipe {
         edits: vec![Edit::of_job(pipeline, &run, None).filter(|_| !is_used)],
         what: format!("`{name}`"),
         filter: filter.to_owned(),
-        task: task.to_owned(),
+        job: JobName::of(split_variables(first).1),
         run,
         views: view(filters).into_iter().collect(),
         in_loop,
@@ -1212,12 +1244,7 @@ fn filtered_wait(pipeline: &[Command]) -> Option<Suggestion> {
 
 /// The command as arguments of `ow run`: variables set for it become `--env`.
 fn as_arguments(command: &Command) -> String {
-    let split = command
-        .words
-        .iter()
-        .position(|word| !is_assignment(word))
-        .unwrap_or(command.words.len());
-    let (variables, words) = command.words.split_at(split);
+    let (variables, words) = split_variables(command);
     let mut text = String::new();
     for variable in variables {
         text.push_str("--env ");
@@ -1237,24 +1264,14 @@ fn as_arguments(command: &Command) -> String {
     text
 }
 
-/// A short name for the job: `test` for `cargo test`, `make` for `make`.
-fn task_name<'a>(name: &'a str, arguments: &'a [Word]) -> &'a str {
-    // After the options in `python3 -I -m unittest`.
-    let module = arguments.iter().position(|word| word.text == "-m");
-    arguments[module.unwrap_or(0)..]
+/// The variables set before a command, and the command.
+fn split_variables(command: &Command) -> (&[Word], &[Word]) {
+    let split = command
+        .words
         .iter()
-        .map(|word| word.text.as_str())
-        .find(|text| !matches!(*text, "run" | "exec" | "-m"))
-        .filter(|text| {
-            text.len() <= 20
-                && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                && validate_name(text).is_ok()
-        })
-        .unwrap_or(if validate_name(name).is_ok() {
-            name
-        } else {
-            "build"
-        })
+        .position(|word| !is_assignment(word))
+        .unwrap_or(command.words.len());
+    command.words.split_at(split)
 }
 
 /// Whether this builds or tests something: slow enough to matter, with an exit code that does.
@@ -1550,24 +1567,28 @@ mod tests {
         let suggestion = &suggest("RUST_LOG='a b' cargo test -p 'my app' 2>&1 | tail -20")[0];
         assert!(
             suggestion.instead.starts_with(
-                "run `ow run --name test --wait --tail 40 --timeout 100s --env RUST_LOG='a b' -- cargo \
+                "run `ow run --wait --tail 40 --timeout 100s --env RUST_LOG='a b' -- cargo \
                  test -p 'my app'` in place of the pipeline;"
             ),
             "{}",
             suggestion.instead
         );
-        assert!(suggestion.instead.contains("`ow read test --grep REGEX`"));
+        assert!(
+            suggestion
+                .instead
+                .contains("`ow read cargo-test --grep REGEX`")
+        );
         assert!(suggestion.why.contains("`tail`"), "{}", suggestion.why);
         assert!(
             suggest("./gradlew :app:test | tail")[0]
                 .instead
-                .contains("--name gradlew ")
+                .contains("`ow read gradlew ")
         );
         for (line, part) in [
             (
                 "cargo test 2>&1 | grep -o 'left: .*' | head -1",
                 "--io pipes -- cargo test` in place of the pipeline; it keeps the exit code and all of the \
-                 output; then `ow read test --max-bytes 0 | grep -o 'left: .*' | head -1` shows",
+                 output; then `ow read cargo-test --max-bytes 0 | grep -o 'left: .*' | head -1` shows",
             ),
             (
                 "for f in a b; do OUT=$f cargo test | tail; done",
@@ -1581,20 +1602,22 @@ mod tests {
                 "make | grep a; echo; make | grep b",
                 "0 | grep a` shows the same part, and `ow read make --max-bytes 0 | grep b` shows",
             ),
-            ("python3 -I -m unittest x | tail", "--name unittest "),
-            ("./tools/run-tests.sh -v | tail", "--name run-tests "),
+            ("python3 -I -m unittest x | tail", "`ow read unittest "),
+            ("./tools/run-tests.sh -v | tail", "`ow read run-tests "),
             (
                 "(cd 'a b' && make) | tail",
                 r"--name make --wait --tail 40 --timeout 100s -- bash -c 'cd '\''a b'\'' && make'`",
             ),
             (
                 "while pgrep -f 'cargo test -p game'; do sleep 5; done",
-                "`ow run --name test -- cargo test -p game`: then `ow wait test` ",
+                "`ow run -- cargo test -p game`: then `ow wait cargo-test` ",
             ),
             (
                 "sleep 1; until grep -q ok x.log; do sleep 5; done",
                 "run `ow wait --timeout 100s --file x.log --until 'ok'` in place of the loop",
             ),
+            // The shell may put in something that changes the name.
+            ("make $TARGET | tail", "`ow run --name make --wait"),
             (
                 "while pgrep -f 'cargo (test|b)'; do sleep 5; done",
                 "`ow run --name NAME -- COMMAND`",
@@ -1620,7 +1643,7 @@ mod tests {
         // `ow read` must find the output of each.
         let runs = of("A=1 ./bench.sh | grep x; A=2 ./bench.sh | grep x; ./bench.sh | tail");
         assert_eq!(runs.len(), 3, "{runs:?}");
-        assert!(runs[0].contains("--name bench --wait"), "{runs:?}");
+        assert!(runs[0].contains("`ow run --wait"), "{runs:?}");
         assert!(runs[0].contains("`ow read bench "), "{runs:?}");
         assert!(runs[1].contains("--name bench-b --wait"), "{runs:?}");
         assert!(runs[1].contains("`ow read bench-b "), "{runs:?}");
