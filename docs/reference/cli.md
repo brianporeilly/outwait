@@ -57,6 +57,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
 | --- | --- |
 | `OUTWAIT_DIR` | The state directory, where jobs live ([job directory](job-directory.md#location)). |
 | `OUTWAIT_TAGS` | Tags for every job started with it, separated by commas, on top of `run --tag`. Commands started by a job inherit it. |
+| `OUTWAIT_SHELL_TIMEOUT` | How long the agent harness lets a shell line run, for the waits that [`ow suggest`](#ow-suggest) suggests: a duration or `none`. |
 | `OUTWAIT_POLL` | `1`: notice new output by polling instead of inotify (Linux) or kqueue (macOS). For network file systems, where file events may not arrive. |
 | `OUTWAIT_LOG` | Diagnostic logging on stderr, in `RUST_LOG` syntax (for example `debug`). |
 | `NO_COLOR`, `CLICOLOR_FORCE` | Turn colors off or on for `--color auto`. |
@@ -554,16 +555,33 @@ line. The rest of it stays as it was written.
 
 | `code` | In `line` |
 | --- | --- |
-| `filtered_command` | `{ ...; }` that starts the job, waits for it for up to 100 seconds, puts its output through the same filters, and has the job's exit code. What went past the filters, such as stderr without `2>&1`, still does. |
+| `filtered_command` | `{ ...; }` that starts the job, waits for it ([how long](#how-long-suggested-waits-last)), puts its output through the same filters, and has the job's exit code. What went past the filters, such as stderr without `2>&1`, still does. |
 | `filtered_wait` | the same command without the filters |
 | `wait_loop` | the `ow wait` in `use` |
 
-If the job still runs after 100 seconds, the exit code is 124, the filters get what there is so far, and a note
+If the job still runs after that, the exit code is 124, the filters get what there is so far, and a note
 on stderr names the `ow wait` that waits again.
 
 There is no `line` if nothing has `refuse`, or if not all of it can be replaced so that the line still does the
 same: in `bash -c '...'` or backquotes, where the exit code of the filter decides on something
 (`if make | grep error`, `make | grep error || echo none`), and for a loop that polls an `ow` job.
+
+### How long suggested waits last
+
+A harness stops a shell line after some time. A wait has to end before that, or the agent never sees its report;
+one that ends much earlier costs the agent a call each time. So say how long yours lets a line run, with
+`--shell-timeout DURATION|none` or `OUTWAIT_SHELL_TIMEOUT`:
+
+| Shell timeout | Suggested |
+| --- | --- |
+| not given: taken as `2m` | `--timeout 100s` |
+| `10m` | `--timeout 580s` |
+| `30m` | `--timeout 1780s` |
+| `none`, or a line in the background | `--timeout none` |
+
+It is 20 seconds less, or a sixth less for short ones.
+
+### What to refuse
 
 Exits with 0 if there is nothing to suggest, and 1 if there is. `why` and `use` are for people and models to
 read, and may change; `code` is stable. `refuse` says whether a hook should refuse the line: true for

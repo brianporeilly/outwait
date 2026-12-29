@@ -8,6 +8,7 @@ mod rewrite;
 mod waits;
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use clap::CommandFactory;
 use outwait_core::job::validate_name;
@@ -70,20 +71,34 @@ const INFO: [&str; 12] = [
 /// How the harness runs a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// The agent waits for it.
-    Foreground,
+    /// The agent waits for it. A suggested wait ends after this long (`None`: no limit), before the
+    /// harness stops the shell.
+    Foreground(Option<Duration>),
     /// The agent goes on, and is told when it ends.
     Background,
 }
 
 impl Mode {
+    /// A line that the agent waits for, in a shell that the harness stops after `shell_timeout`
+    /// (`None`: never). The wait ends 20 seconds earlier, or a sixth of the time if that is less.
+    pub(crate) fn within(shell_timeout: Option<Duration>) -> Self {
+        Self::Foreground(shell_timeout.map(|limit| {
+            let wait = limit.saturating_sub((limit / 6).min(Duration::from_secs(20)));
+            Duration::from_secs(wait.as_secs().max(1))
+        }))
+    }
+
     /// For the `--timeout` of a suggested wait. In the background, one that ends early would look like
     /// the end of the job.
-    fn limit(self) -> &'static str {
+    fn limit(self) -> String {
         match self {
-            Self::Foreground => "100s",
-            Self::Background => "none",
+            Self::Foreground(Some(wait)) => format!("{}s", wait.as_secs()),
+            Self::Foreground(None) | Self::Background => "none".to_owned(),
         }
+    }
+
+    fn is_foreground(self) -> bool {
+        matches!(self, Self::Foreground(_))
     }
 }
 
@@ -98,7 +113,7 @@ pub(crate) fn suggest_line(line: &str, mode: Mode) -> (Vec<Suggestion>, Option<S
     let (suggestions, edits) = read(line, mode);
     let line = edits
         .filter(|edits| !edits.is_empty())
-        .and_then(|edits| rewrite::apply(line, edits, mode.limit()))
+        .and_then(|edits| rewrite::apply(line, edits, &mode.limit()))
         // Refusing it again would lead nowhere.
         .filter(|line| suggest(line, mode).iter().all(|suggestion| !suggestion.refuse));
     (suggestions, line)
@@ -227,7 +242,7 @@ impl Pipe {
             ("--io pipes ", format!("then {}", views.join(", and ")))
         };
         let after = match mode {
-            Mode::Foreground => format!(
+            Mode::Foreground(_) => format!(
                 ". After the timeout the command goes on, and `ow wait {task}` waits for it again"
             ),
             Mode::Background => String::new(),
@@ -640,16 +655,18 @@ impl LoopFacts {
         };
         let wait = waits::translate(items);
         let instead = if check == Check::Job {
-            "`ow wait ID --timeout 100s` returns when the job ends; add `--until REGEX` for a line of \
-             output"
-                .to_owned()
+            format!(
+                "`ow wait ID --timeout {}` returns when the job ends; add `--until REGEX` for a line of \
+                 output",
+                mode.limit()
+            )
         } else if let Some(wait) = &wait {
             format!(
                 "run `ow wait --timeout {} {}` in place of the loop; {}{}",
                 mode.limit(),
                 wait.options,
                 match mode {
-                    Mode::Foreground => {
+                    Mode::Foreground(_) => {
                         "it exits with 124 when that time is over, and can then be run again. "
                     }
                     Mode::Background => "",
@@ -657,7 +674,7 @@ impl LoopFacts {
                 next_time(waited_command(items).as_ref())
             )
         } else {
-            wait_for_job(waited_command(items).as_ref())
+            wait_for_job(waited_command(items).as_ref(), mode)
         };
         let suggestion = Suggestion {
             code: "wait_loop",
@@ -665,7 +682,7 @@ impl LoopFacts {
             instead,
             // In the background a loop costs no time, unless it never ends.
             refuse: (check == Check::Job || wait.as_ref().is_some_and(|wait| wait.exact))
-                && (mode == Mode::Foreground || check == Check::CommandLine),
+                && (mode.is_foreground() || check == Check::CommandLine),
         };
         let edit = wait
             .filter(|_| check != Check::Job)
@@ -867,21 +884,25 @@ fn next_time(waited: Option<&Command>) -> String {
 }
 
 /// What to do for a command that isn't a job; `waited` is the command if it is known.
-fn wait_for_job(waited: Option<&Command>) -> String {
+fn wait_for_job(waited: Option<&Command>, mode: Mode) -> String {
+    let limit = mode.limit();
     let (name, command) = job_for(waited);
     format!(
         "start such a command with `ow run --name {name} {command}`; then `ow wait {name} --timeout \
-         100s` returns when it ends, with its exit code; add `--until REGEX` or `--fail-on REGEX` for \
-         a line of output. If it already runs without `ow`, wait with `ow wait --timeout 100s --pid \
-         PID` or `ow wait --timeout 100s --file FILE --until REGEX`"
+         {limit}` returns when it ends, with its exit code; add `--until REGEX` or `--fail-on REGEX` for \
+         a line of output. If it already runs without `ow`, wait with `ow wait --timeout {limit} --pid \
+         PID` or `ow wait --timeout {limit} --file FILE --until REGEX`"
     )
 }
 
 fn sleep_then_check(check: Check, mode: Mode) -> Suggestion {
     let instead = if check == Check::Job {
-        "`ow wait ID --timeout 100s` returns as soon as the job ends".to_owned()
+        format!(
+            "`ow wait ID --timeout {}` returns as soon as the job ends",
+            mode.limit()
+        )
     } else {
-        wait_for_job(None)
+        wait_for_job(None, mode)
     };
     Suggestion {
         code: "sleep_then_check",
@@ -889,7 +910,7 @@ fn sleep_then_check(check: Check, mode: Mode) -> Suggestion {
               too long or too short."
             .to_owned(),
         instead,
-        refuse: check == Check::Job && mode == Mode::Foreground,
+        refuse: check == Check::Job && mode.is_foreground(),
     }
 }
 
@@ -1398,8 +1419,10 @@ fn inner_script(command: &Command) -> Option<(Vec<Item>, bool)> {
 mod tests {
     use super::*;
 
+    const FOREGROUND: Mode = Mode::Foreground(Some(Duration::from_secs(100)));
+
     fn suggest(line: &str) -> Vec<Suggestion> {
-        super::suggest(line, Mode::Foreground)
+        super::suggest(line, FOREGROUND)
     }
 
     fn codes(line: &str) -> Vec<&'static str> {
@@ -1616,6 +1639,30 @@ mod tests {
             ("until tail -1 x.log | grep -q ok; do sleep 5; done", false),
         ] {
             assert_eq!(suggest(line)[0].refuse, refuse, "{line}");
+        }
+    }
+
+    /// Just under the harness's limit, so that a build takes as few calls as possible.
+    #[test]
+    fn suggests_waits_within_the_shell_timeout() {
+        for (shell, wait) in [(1, 1), (30, 25), (120, 100), (600, 580), (1800, 1780)] {
+            let mode = Mode::within(Some(Duration::from_secs(shell)));
+            assert_eq!(mode.limit(), format!("{wait}s"));
+        }
+        for line in [
+            "cargo test | tail",
+            "sleep 9; ow status x",
+            "sleep 9; tail x.log",
+            "until ow status x | grep exited; do sleep 5; done",
+            "until grep -q ok x.log; do sleep 5; done",
+            "while pgrep rustc; do sleep 5; done",
+        ] {
+            for (shell, wait) in [(Some(Duration::from_mins(30)), "1780s"), (None, "none")] {
+                let (suggestions, line) = suggest_line(line, Mode::within(shell));
+                let text = format!("{} {}", suggestions[0].instead, line.unwrap_or_default());
+                assert!(text.contains(&format!("--timeout {wait}")), "{text}");
+                assert!(!text.contains("100s"), "{text}");
+            }
         }
     }
 

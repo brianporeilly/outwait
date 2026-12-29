@@ -167,10 +167,12 @@ pub(super) fn apply(line: &str, mut edits: Vec<(Edit, String)>, limit: &str) -> 
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::super::{Mode, Suggestion};
 
     fn suggest_line(line: &str) -> (Vec<Suggestion>, Option<String>) {
-        super::super::suggest_line(line, Mode::Foreground)
+        super::super::suggest_line(line, Mode::Foreground(Some(Duration::from_secs(100))))
     }
 
     fn job(options: &str, filters: &str) -> String {
