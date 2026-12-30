@@ -53,7 +53,7 @@ Planned and not implemented yet: `rerun`, `send`, `wait --probe` and
   changing one bumps it.
 - **Errors** print `outwait: MESSAGE` on stderr, or with `--json` an object on stdout:
   `{"v":1,"id":"…","error":{"code":"…","message":"…"}}` (`id` only when the job is known).
-  Codes are stable, for example `job_not_found`, `ambiguous_id`, `job_elsewhere`, `invalid_name`, `invalid_tag`, `spawn_failed`,
+  Codes are stable, for example `job_not_found`, `ambiguous_id`, `job_elsewhere`, `time_limit`, `invalid_name`, `invalid_tag`, `spawn_failed`,
   `process_list_failed`, `io`, and `invalid_arguments`.
 - **Repeated options:** of `--timeout`, `--stall`, `--head`, `--tail` and `--max-bytes` the last one counts, and
   `--json`, `--wait` and `--quiet` may be repeated. Other options that take one value, such as `--until`, are
@@ -120,6 +120,16 @@ Human output: the job id on stdout, and a hint on stderr, which `--quiet` leaves
 When it waits, the output is `ow wait`'s instead. A command that can't start is still a job: its
 `exit.json` holds the error, and `run` exits with 127.
 
+### `timeout` before the command
+
+`ow run -- timeout 300 cargo test` fails with `time_limit` and starts nothing, also behind other programs, as in
+`env A=1 timeout 300 make`. `timeout` would stop the command and lose its work, while a job is there to go on when a wait ends
+([ADR 0028](../explanation/decisions/0028-refuse-timeout-as-the-command.md)). Leave it out; to limit how long you
+wait, use [`--timeout`](#timeout).
+
+For a command that must be stopped, such as one that may hang, use `ow run -- sh -c 'timeout 300 COMMAND'`. What is inside
+`sh -c` or a script isn't checked, nor are a program's own options, such as `pytest --timeout 60`.
+
 ### Names from commands
 
 Without `--name`, a job is named after its command: the program, with its subcommand, task or script if it is one that `ow`
@@ -132,7 +142,7 @@ knows.
 | `make -j8 release` | `make-release` |
 | `python3 tools/train.py --token …` | `train` |
 | `npx vitest run`, `python3 -m pytest` | `vitest`, `pytest` |
-| `timeout 600 cargo test`, `sh -c 'cargo test 2>&1'` | `cargo-test` |
+| `nice cargo test`, `sh -c 'cargo test 2>&1'` | `cargo-test` |
 | `sh -c 'cd app && make'` | `sh` |
 
 Other arguments are never used, because they can hold secrets. With an option that `ow` doesn't know before the subcommand,

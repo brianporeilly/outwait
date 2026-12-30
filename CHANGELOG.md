@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **`ow run` refuses `timeout` before the command,** as in `ow run -- timeout 300 cargo test`. It would stop the command and lose
+  its work, while a job is there to go on when a wait ends. Leave it out, or use `sh -c 'timeout 300 …'` for a command that
+  must be stopped. The same goes for `ow mcp`.
+
+### Fixed
+
+- `ow suggest` no longer keeps `timeout` in the command to run instead.
+
 ## [0.6.1] - 2026-12-30
 
 Jobs get names you can recognize and guess, and a short id that always means the same job.

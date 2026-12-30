@@ -1257,7 +1257,10 @@ fn as_arguments(command: &Command) -> String {
         text.push(' ');
     }
     text.push_str("--");
-    for word in words {
+    // `ow run` refuses `timeout` before the command.
+    let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+    let (start, end) = name::time_limit(&texts).unwrap_or_default();
+    for word in words[..start].iter().chain(&words[end..]) {
         text.push(' ');
         text.push_str(&word.raw);
     }
@@ -1589,6 +1592,15 @@ mod tests {
                 "cargo test 2>&1 | grep -o 'left: .*' | head -1",
                 "--io pipes -- cargo test` in place of the pipeline; it keeps the exit code and all of the \
                  output; then `ow read cargo-test --max-bytes 0 | grep -o 'left: .*' | head -1` shows",
+            ),
+            // The limit would stop the job.
+            (
+                "timeout 600 cargo test | tail",
+                "--timeout 100s -- cargo test` in place",
+            ),
+            (
+                "env A=1 timeout $T make | tail",
+                "--name make --wait --tail 40 --timeout 100s -- env A=1 make` in place",
             ),
             (
                 "for f in a b; do OUT=$f cargo test | tail; done",

@@ -16,7 +16,8 @@ nothing is lost if a tool call times out.
 
 1. Start: `ow run -- COMMAND ARGS...`. It prints a job id such as `cargo-test-1` at once. The
    name is made from the command, and `NAME` alone (`cargo-test`) means its newest job. Choose a name with
-   `--name NAME` if you run several commands like it.
+   `--name NAME` if you run several commands like it. Don't put `timeout` before the command: the job is meant to go on
+   when a wait ends.
 2. For a server or watcher, start and wait until it is ready in one step:
    `ow run --name server --until 'Listening on' --fail-on '^(error|panic)' -- COMMAND`.
 3. Wait: `ow wait NAME --json`. It returns when the command exits and prints JSON

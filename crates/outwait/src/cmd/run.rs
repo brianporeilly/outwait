@@ -155,17 +155,55 @@ fn inherited_tags() -> Result<Vec<String>, Failure> {
         .collect()
 }
 
+/// Fails if `timeout` would stop the command: a job is there to go on when a wait ends.
+fn refuse_time_limit(command: &[&str]) -> Result<(), Failure> {
+    let Some((start, end)) = name::time_limit(command) else {
+        return Ok(());
+    };
+    let limit = quoted(&command[start..end]);
+    let without = quoted(&[&command[..start], &command[end..]].concat());
+    let in_shell = quoted(&["sh", "-c", &quoted(command)]);
+    Err(Failure {
+        code: "time_limit",
+        message: format!(
+            "`{limit}` would stop the command itself, and its work would be lost. Nothing was started. Give the \
+             job the command `{without}` instead: when a wait ends first, the job goes on. Only if the \
+             command must be stopped after that time, give it `{in_shell}`"
+        ),
+        exit: crate::exit::FAILURE,
+        id: None,
+        unread: false,
+    })
+}
+
+/// The words as a shell line.
+fn quoted(words: &[&str]) -> String {
+    let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"_-./:=@%+,".contains(&b);
+    let words: Vec<String> = words
+        .iter()
+        .map(|word| {
+            if !word.is_empty() && word.bytes().all(is_plain) {
+                (*word).to_owned()
+            } else {
+                format!("'{}'", word.replace('\'', r"'\''"))
+            }
+        })
+        .collect();
+    words.join(" ")
+}
+
 /// Starts a job, with the tags in the environment added to its own. If its command can't be started, the job records that; when `waits`, that isn't
 /// an error (and there is no reply), because the wait reports it like any other exit.
 pub(crate) fn start(mut spec: JobSpec, waits: bool) -> Result<(JobDir, Option<Reply>), Failure> {
     spec.tags.extend(inherited_tags()?);
+    let words: Vec<_> = spec
+        .argv
+        .iter()
+        .map(|word| word.to_string_lossy())
+        .collect();
+    let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
+    refuse_time_limit(&words)?;
     if spec.name.is_none() {
-        let words: Vec<_> = spec
-            .argv
-            .iter()
-            .map(|word| word.to_string_lossy())
-            .collect();
-        let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
         spec.name = Some(name::of(&words));
         spec.name_from_command = true;
     }

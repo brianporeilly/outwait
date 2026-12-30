@@ -231,6 +231,11 @@ fn run_waits_when_asked() {
     let report = client.ok("run", &json!({ "command": missing, "wait": true }));
     assert_eq!(report["error"]["code"], "spawn_failed");
     // ...and is an error without one.
+    let limited = ["timeout", "5", "make"];
+    let (code, message) = client.error("run", &json!({ "command": limited }));
+    assert_eq!(code, "time_limit");
+    assert!(message.contains("the command `make` instead"), "{message}");
+
     let (code, _) = client.error("run", &json!({ "command": missing }));
     assert_eq!(code, "spawn_failed");
 }
