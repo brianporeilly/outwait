@@ -754,7 +754,7 @@ The JSON reply of `status`, `wait` and `run --wait`:
 
 | Field | Meaning |
 | --- | --- |
-| `short_id` | The job's [short id](#common-rules); `null` for a named job from before v0.6.0. |
+| `short_id` | The job's [short id](#common-rules); `null` for a named job from before v0.6.1. |
 | `fired` | `wait` only: `fail_match`, `match`, `exit`, `lost`, `stall` or `timeout`. |
 | `match` | `wait` only, for `match` and `fail_match`: the line and the cursor after it ([matching](#matching)). |
 | `likely_prompt` | `wait` only, for `stall`: the last line looks like a prompt ([stall](#stall)). |
