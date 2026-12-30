@@ -29,7 +29,7 @@ If none applies, commands fail with `no_state_dir`.
 | --- | --- | --- |
 | a name | `<name>-<n>`, `n` one more than the highest existing `n` for that name, from 1 | `build-1`, `build-2` |
 | no name | the same, with a [name from the command](cli.md#names-from-commands) | `cargo-test-1` |
-| no name, before v0.6.0 | 8 random characters from `0123456789abcdefghjkmnpqrstvwxyz` | `k3x9q2mf` |
+| no name, before v0.6.1 | 8 random characters from `0123456789abcdefghjkmnpqrstvwxyz` | `k3x9q2mf` |
 
 A name is 1 to 64 ASCII letters, digits, `_`, `.` or `-`, starting with a letter or digit;
 anything else fails with `invalid_name`. The id is also the directory name. Creating the
@@ -70,8 +70,8 @@ ignored: adding a field doesn't change `"v"`.
 | --- | --- | --- |
 | `v` | integer | schema version, `1` |
 | `id` | string | the job id |
-| `short_id` | string | the [short id](#job-ids); absent in jobs from before v0.6.0: then it is the id if the job has no name, and otherwise there is none |
-| `name` | string or null | the job's name; null only for jobs without one from before v0.6.0 |
+| `short_id` | string | the [short id](#job-ids); absent in jobs from before v0.6.1: then it is the id if the job has no name, and otherwise there is none |
+| `name` | string or null | the job's name; null only for jobs without one from before v0.6.1 |
 | `name_from_command` | boolean | whether the name was made from the command, because none was given; absent means false |
 | `tags` | array of strings | the tags the job was started with, sorted; absent in jobs from before tags, meaning none |
 | `argv` | array of strings | the command and its arguments, run without a shell |

@@ -6,9 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-29
+## [0.6.1] - 2026-12-30
 
 Jobs get names you can recognize and guess, and a short id that always means the same job.
+Version 0.6.0 was never released.
 
 ### Breaking changes
 
