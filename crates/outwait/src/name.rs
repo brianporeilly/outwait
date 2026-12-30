@@ -4,6 +4,9 @@
 //! Arguments can hold secrets, so only the program and a known kind of subcommand, task or script
 //! gets into a name. If an option isn't known, its value could be taken for one of these, so the name is
 //! then just the program.
+//!
+//! Also finds `timeout` before the command, which `ow run` refuses
+//! ([ADR 0028](https://github.com/brianporeilly/outwait/blob/main/docs/explanation/decisions/0028-refuse-timeout-as-the-command.md)).
 
 use outwait_core::job::validate_name;
 
@@ -66,7 +69,7 @@ const fn runner(
     }
 }
 
-const WRAPPERS: [Wrapper; 17] = [
+const WRAPPERS: [Wrapper; 18] = [
     wrapper(
         "env",
         &["-i", "-", "--ignore-environment"],
@@ -108,6 +111,12 @@ const WRAPPERS: [Wrapper; 17] = [
     wrapper("xvfb-run", &["-a", "--auto-servernum"], &[], 0),
     wrapper(
         "timeout",
+        &["--preserve-status", "--foreground", "-v", "--verbose"],
+        &["-s", "--signal", "-k", "--kill-after"],
+        1,
+    ),
+    wrapper(
+        "gtimeout",
         &["--preserve-status", "--foreground", "-v", "--verbose"],
         &["-s", "--signal", "-k", "--kill-after"],
         1,
@@ -155,6 +164,24 @@ pub(crate) fn of(command: &[&str]) -> String {
 /// Whether `name` is that of a shell, which says nothing about the job.
 pub(crate) fn is_shell(name: &str) -> bool {
     matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh")
+}
+
+/// Where `timeout`, with its options and limit, is in a command: from the first index up to the second. It may
+/// be behind other wrappers, as in `env A=1 timeout 60 make`. `None` without one, or if it sets no limit.
+pub(crate) fn time_limit(command: &[&str]) -> Option<(usize, usize)> {
+    let mut rest = command;
+    loop {
+        let (first, arguments) = rest.split_first()?;
+        let program = file_stem(first)?;
+        let inner = unwrapped(program, arguments)??;
+        let (start, end) = (command.len() - rest.len(), command.len() - inner.len());
+        if matches!(program, "timeout" | "gtimeout") {
+            // 0 means no limit.
+            let limit = command[end - 1].trim_end_matches(['s', 'm', 'h', 'd']);
+            return (limit.parse() != Ok(0.0)).then_some((start, end));
+        }
+        rest = inner;
+    }
 }
 
 /// The name before characters that names can't have are replaced.
@@ -604,6 +631,34 @@ mod tests {
             ("sh -c TOKEN=s3cret|make", "make"),
         ] {
             assert_eq!(name(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn finds_timeout_before_the_command() {
+        for (line, expected) in [
+            ("timeout 60 make", Some((0, 2))),
+            (
+                "/usr/bin/timeout -k 5 --signal=INT 10m make x",
+                Some((0, 5)),
+            ),
+            ("env A=1 nice timeout 60 timeout 5 make", Some((3, 5))),
+            ("gtimeout 1.5h make", Some((0, 2))),
+            ("timeout 60 sh -c make", Some((0, 2))),
+            ("make", None),
+            ("make timeout 60", None),
+            ("pytest --timeout 60", None),
+            ("sh -c timeout|60|make", None),
+            ("timeout 0 make", None),
+            ("timeout 0s make", None),
+            ("timeout --help", None),
+            ("timeout 60", None),
+            ("timeout --unknown 60 make", None),
+            ("env", None),
+        ] {
+            let words: Vec<String> = line.split(' ').map(|word| word.replace('|', " ")).collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            assert_eq!(time_limit(&words), expected, "{line}");
         }
     }
 

@@ -1559,13 +1559,50 @@ fn jobs_without_a_name_are_named_after_their_command() {
     assert_eq!(removed, ["outwait-testbin-1", "outwait-testbin-2"]);
 }
 
+#[test]
+fn run_refuses_timeout_before_the_command() {
+    let state = State::new();
+    let refused = state
+        .ow()
+        .args(["run", "--wait", "--", "timeout", "300", "echo", "a b"])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(125));
+    let message = stderr(&refused);
+    assert!(message.contains("`timeout 300` would stop"), "{message}");
+    assert!(
+        message.contains("the command `echo 'a b'` instead"),
+        "{message}"
+    );
+    let (reply, code) = state.json(&["run", "--", "env", "A=1", "timeout", "5", "true"]);
+    assert_eq!((code, &reply["error"]["code"]), (125, &"time_limit".into()));
+    let (jobs, _) = state.json(&["ls"]);
+    assert_eq!(jobs["jobs"], serde_json::json!([]));
+
+    // What it says to run instead, for a command that must be stopped, works.
+    let in_shell = message.split('`').nth(5).unwrap();
+    assert!(
+        in_shell.starts_with("sh -c 'timeout 300 echo "),
+        "{in_shell}"
+    );
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            &format!("{} run -- {in_shell}", env!("CARGO_BIN_EXE_ow")),
+        ])
+        .env("OUTWAIT_DIR", state.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// What `ow suggest` calls a job must be the name that `ow run` gives it.
 #[test]
 fn suggested_names_are_those_of_the_jobs() {
     let state = State::new();
     let bin = tempfile::tempdir().unwrap();
-    // Everything that the lines run: macOS has no `timeout`.
-    for program in ["cargo", "make", "npm", "pytest", "python3", "timeout"] {
+    // Everything that the suggested commands run.
+    for program in ["cargo", "make", "npm", "pytest", "python3"] {
         std::os::unix::fs::symlink("/usr/bin/true", bin.path().join(program)).unwrap();
     }
     let path = format!("{}:/usr/bin:/bin", bin.path().display());
