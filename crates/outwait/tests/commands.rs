@@ -1564,7 +1564,8 @@ fn jobs_without_a_name_are_named_after_their_command() {
 fn suggested_names_are_those_of_the_jobs() {
     let state = State::new();
     let bin = tempfile::tempdir().unwrap();
-    for program in ["cargo", "make", "npm", "pytest", "python3"] {
+    // Everything that the lines run: macOS has no `timeout`.
+    for program in ["cargo", "make", "npm", "pytest", "python3", "timeout"] {
         std::os::unix::fs::symlink("/usr/bin/true", bin.path().join(program)).unwrap();
     }
     let path = format!("{}:/usr/bin:/bin", bin.path().display());
