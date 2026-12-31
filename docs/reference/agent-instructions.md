@@ -7,6 +7,9 @@ into the agent's instructions file (`AGENTS.md`, `CLAUDE.md`) or system prompt. 
 It assumes the `ow` binary is on the agent's `PATH`. If the harness stops a command after some time, set
 `OUTWAIT_SHELL_TIMEOUT` to that limit in the agent's environment, for example `2m`: waits then end before it.
 
+Agents use `ow` more reliably if the project's own build and test commands call it:
+[use outwait in a project's recipes](../how-to/use-in-project-recipes.md).
+
 ````markdown
 ## Long-running commands
 
