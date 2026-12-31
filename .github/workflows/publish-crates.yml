@@ -1,0 +1,60 @@
+# Publishes the crates to crates.io when a maintainer publishes a GitHub release.
+# How to release: docs/how-to/release.md. Why it works this way: ADR 0029.
+name: Publish crates
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write # prove to crates.io that this is our workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Run again after a failure, this publishes only what is missing.
+      - id: crates
+        name: Find what to publish
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::the release is $TAG, but Cargo.toml has $version"
+            exit 1
+          fi
+          crates="$(scripts/crates-to-publish.sh "$version")"
+          echo "crates=${crates//$'\n'/ }" | tee -a "$GITHUB_OUTPUT"
+      # No build cache, so nothing another workflow stored can end up in a release.
+      - name: Install the toolchain
+        if: steps.crates.outputs.crates != ''
+        run: rustup toolchain install
+      # A token for 30 minutes, which only this workflow can get. No secret is stored.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.crates.outputs.crates != ''
+        id: auth
+      - name: Publish
+        if: steps.crates.outputs.crates != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CRATES: ${{ steps.crates.outputs.crates }}
+        run: |
+          for crate in $CRATES; do
+            cargo publish --locked --package "$crate"
+          done

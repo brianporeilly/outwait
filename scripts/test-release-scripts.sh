@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for prepare-release.sh and release-notes.sh. Run by `just release-script-tests` and CI.
+# Tests for prepare-release.sh, release-notes.sh and crates-to-publish.sh. Run by `just release-script-tests` and CI.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -27,7 +27,7 @@ cat > "$RELEASE_ROOT/Cargo.toml" <<'TOML'
 [workspace.package]
 version = "0.9.0"
 [workspace.dependencies]
-outwait-core = { path = "crates/outwait-core", version = "0.9.0" }
+outwait-core = { path = "crates/outwait-core", version = "=0.9.0" }
 other = { version = "0.9.0" }
 TOML
 cat > "$RELEASE_ROOT/Cargo.lock" <<'TOML'
@@ -58,7 +58,7 @@ done
 check "Cargo.toml" '[workspace.package]
 version = "0.10.0"
 [workspace.dependencies]
-outwait-core = { path = "crates/outwait-core", version = "0.10.0" }
+outwait-core = { path = "crates/outwait-core", version = "=0.10.0" }
 other = { version = "0.9.0" }' "$(cat "$RELEASE_ROOT/Cargo.toml")"
 check "Cargo.lock" 'name = "other"
 version = "0.9.0"
@@ -84,6 +84,30 @@ check "last notes" '- Old thing.' "$(./release-notes.sh 0.9.0)"
 refuses "notes for an unknown version" ./release-notes.sh 0.1.0
 refuses "notes without a version" ./release-notes.sh
 refuses "a release with no changes" ./prepare-release.sh 0.11.0
+
+# A stand-in for curl, which answers from $RELEASE_ROOT/index instead of crates.io.
+mkdir "$RELEASE_ROOT/bin" "$RELEASE_ROOT/index"
+cat > "$RELEASE_ROOT/bin/curl" <<'SH'
+#!/usr/bin/env bash
+while (($# > 1)); do [[ "$1" != -o ]] || out="$2"; shift; done
+file="$RELEASE_ROOT/index/${1##*/}"
+[[ ! -e "$file.down" ]] || { printf 503; exit; }
+if [[ -e "$file" ]]; then cat "$file" > "$out"; printf 200; else printf 404; fi
+SH
+chmod +x "$RELEASE_ROOT/bin/curl"
+to_publish() { PATH="$RELEASE_ROOT/bin:$PATH" ./crates-to-publish.sh "$@" 2>/dev/null; }
+
+check "crates that were never published" "" "$(to_publish 0.10.0)"
+echo '{"name":"outwait-core","vers":"0.9.0"}' > "$RELEASE_ROOT/index/outwait-core"
+echo '{"name":"outwait","vers":"0.9.0"}' > "$RELEASE_ROOT/index/outwait"
+check "crates in a new version" $'outwait-core\noutwait' "$(to_publish 0.10.0)"
+echo '{"name":"outwait-core","vers":"0.10.0"}' >> "$RELEASE_ROOT/index/outwait-core"
+check "crates after a failure" "outwait" "$(to_publish 0.10.0)"
+echo '{"name":"outwait","vers":"0.10.0"}' >> "$RELEASE_ROOT/index/outwait"
+check "crates that are published" "" "$(to_publish 0.10.0)"
+touch "$RELEASE_ROOT/index/outwait.down"
+refuses "crates when crates.io is down" to_publish 0.10.0
+refuses "crates without a version" to_publish
 
 ((status == 0)) && echo "ok: release scripts"
 exit "$status"

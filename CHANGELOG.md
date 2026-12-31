@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **On crates.io:** `cargo install --locked outwait` builds it from source, and `cargo binstall outwait` installs the binaries
+  of the release. The crate named `ow` is another project.
+
 ## [0.7.0] - 2026-12-31
 
 A time limit in front of a command no longer throws away the work of a job.

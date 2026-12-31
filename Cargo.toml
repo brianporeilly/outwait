@@ -10,7 +10,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/brianporeilly/outwait"
 
 [workspace.dependencies]
-outwait-core = { path = "crates/outwait-core", version = "0.7.0" }
+# Exactly this version: its Rust API may change in any release (ADR 0029).
+outwait-core = { path = "crates/outwait-core", version = "=0.7.0" }
 outwait-testbin = { path = "crates/outwait-testbin" }
 
 clap = { version = "4.6.10", features = ["derive"] }

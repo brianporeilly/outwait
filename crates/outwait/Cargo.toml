@@ -11,6 +11,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# `cargo binstall outwait` downloads the archives that release.yml builds.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/outwait-{ target }.tar.gz"
+bin-dir = "outwait-{ target }/{ bin }"
+pkg-fmt = "tgz"
+# Only our own binaries, or a build from source.
+disabled-strategies = ["quick-install"]
+
 [[bin]]
 name = "outwait"
 path = "src/main.rs"

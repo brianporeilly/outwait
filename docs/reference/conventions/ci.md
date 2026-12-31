@@ -43,7 +43,15 @@ unavailable for hours, which blocked merges.
 Started by hand on `main`, it tests and builds the binaries and creates a draft release
 ([release a new version](../../how-to/release.md)). On PRs that touch the release files, `Cargo.toml`
 or the toolchain, it builds without creating a release. It isn't a required check, because it doesn't
-run on every PR. It never uses a build cache.
+run on every PR. It never uses a build cache. It also packs the crates and builds them from those packages (`just package`), so
+that a problem shows before the release.
+
+## Workflow: `.github/workflows/publish-crates.yml`
+
+Publishes the crates to crates.io when a maintainer publishes a GitHub release, with
+[trusted publishing](https://crates.io/docs/trusted-publishing) instead of a stored token
+([ADR 0029](../../explanation/decisions/0029-publish-to-crates-io.md)). crates.io knows the workflow by its file name and
+its environment, `crates-io`: renaming either breaks publishing until the settings of both crates follow.
 
 ## Required checks
 

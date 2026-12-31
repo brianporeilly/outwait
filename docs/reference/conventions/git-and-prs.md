@@ -97,3 +97,5 @@ changes bump the minor version, everything else that is releasable bumps the pat
   change adds a line under `## [Unreleased]` in the same PR.
 - A maintainer picks the version and publishes the release: [release a new version](../../how-to/release.md),
   [ADR 0015](../../explanation/decisions/0015-releases-are-drafted-by-our-own-workflow.md).
+- The Rust API of `outwait-core` is internal, so changes to it don't count for the version
+  ([ADR 0029](../../explanation/decisions/0029-publish-to-crates-io.md)).
