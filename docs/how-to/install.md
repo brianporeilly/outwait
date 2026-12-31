@@ -44,4 +44,5 @@ This installs into `~/.cargo/bin`. Leave out `--tag` for the latest changes on `
 ## Next
 
 Teach your agent to use it: [Claude Code](integrate-with-claude-code.md),
-[Codex](integrate-with-codex.md) or a [Strands-based harness](integrate-with-strands.md).
+[Codex](integrate-with-codex.md) or a [Strands-based harness](integrate-with-strands.md), or
+[use it in a project's recipes](use-in-project-recipes.md).
