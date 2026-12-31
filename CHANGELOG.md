@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-31
+
 ### Added
 
 - **On crates.io:** `cargo install --locked outwait` builds it from source, and `cargo binstall outwait` installs the binaries
