@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
+A time limit in front of a command no longer throws away the work of a job.
+
 ### Breaking changes
 
 - **`ow run` refuses `timeout` before the command,** as in `ow run -- timeout 300 cargo test`. It would stop the command and lose
