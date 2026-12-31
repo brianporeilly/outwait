@@ -56,6 +56,10 @@ commit-title-tests:
 release-script-tests:
     scripts/test-release-scripts.sh
 
+# Pack the crates as for crates.io, and build them from those packages
+package:
+    cargo package --locked -p outwait-core -p outwait
+
 # Set the version and date the changelog for a release PR, e.g. just prepare-release 0.2.0
 prepare-release VERSION:
     scripts/prepare-release.sh {{ quote(VERSION) }}

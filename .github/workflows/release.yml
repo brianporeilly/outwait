@@ -51,6 +51,19 @@ jobs:
           tags="$(git ls-remote --tags origin "v$VERSION")"
           [[ -z "$tags" ]] || fail "v$VERSION is already released"
 
+  package:
+    name: Package the crates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # Builds from the packages too. publish-crates.yml uploads them once the release is published.
+      - run: cargo package --locked -p outwait-core -p outwait
+
   build:
     name: Build (${{ matrix.target }})
     needs: version
@@ -116,7 +129,7 @@ jobs:
   draft:
     name: Draft release
     if: github.event_name == 'workflow_dispatch'
-    needs: [version, build]
+    needs: [version, package, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the draft release

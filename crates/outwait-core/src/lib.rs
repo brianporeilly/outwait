@@ -1,4 +1,5 @@
-//! Core library for outwait.
+//! The internals of outwait. **Not for other programs:** this Rust API may change in any release, also in patch
+//! releases. They can run `ow` with `--json` instead.
 //!
 //! This crate holds everything that isn't command-line parsing: the [job directory](job), the
 //! framed output [log], the per-job [supervisor], the [normalized](normalize) view of output, and

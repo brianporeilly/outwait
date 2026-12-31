@@ -34,7 +34,7 @@ rewrite() {
 # The workspace version, and the versions of path dependencies on our own crates.
 # shellcheck disable=SC2016 # $0 is awk's
 rewrite Cargo.toml '
-  /^version = / || /^outwait[a-z-]* = .*path = / { sub("version = \"" old "\"", "version = \"" new "\"") }
+  /^version = / || /^outwait[a-z-]* = .*path = / { sub("\"" old "\"", "\"" new "\""); sub("\"=" old "\"", "\"=" new "\"") }
   { print }'
 # shellcheck disable=SC2016
 rewrite Cargo.lock '

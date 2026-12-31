@@ -34,3 +34,4 @@ its consequences. How to write one: [record a decision](../../how-to/record-a-de
 | [0026](0026-waits-follow-the-shell-limit.md) | Waits follow the shell's time limit | Accepted |
 | [0027](0027-jobs-are-named-after-their-command.md) | Jobs are named after their command | Accepted |
 | [0028](0028-refuse-timeout-as-the-command.md) | `ow run` refuses `timeout` as the command | Accepted |
+| [0029](0029-publish-to-crates-io.md) | Both crates are published to crates.io, from the published release | Accepted |
